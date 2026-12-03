@@ -1,0 +1,26 @@
+# runtime data
+*.db
+*.db-journal
+__pycache__/
+*.pyc
+
+# LaTeX build output
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+
+# local previews / scratch
+_preview/
+_shots/
+*.xml
+plan.tsv
+exact-preview*.pdf
+
+# OS noise
+Thumbs.db
+.DS_Store
+
+# keep the run log on purpose
+!evidence/test_run.log

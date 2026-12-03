@@ -1,0 +1,32 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b4b6f"/><stop offset=".38" stop-color="#6f7fa3"/>
+      <stop offset=".62" stop-color="#e79a72"/><stop offset=".78" stop-color="#f6c48a"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c98a6a"/><stop offset=".35" stop-color="#5d7f96"/><stop offset="1" stop-color="#20455e"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff3d0"/><stop offset=".6" stop-color="#ffd79a" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#ffb56b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="560" fill="url(#sky)"/>
+  <circle cx="1080" cy="470" r="180" fill="url(#sun)"/>
+  <circle cx="1080" cy="470" r="58" fill="#fff2cf" opacity=".95"/>
+  <path d="M0 520 L260 470 L470 505 L720 455 L980 500 L1240 462 L1600 505 L1600 560 L0 560 Z" fill="#31445c" opacity=".55"/>
+  <rect y="540" width="1600" height="360" fill="url(#sea)"/>
+  <g opacity=".7" fill="#ffe7c2">
+    <rect x="1010" y="585" width="150" height="6" rx="3"/><rect x="1050" y="620" width="220" height="5" rx="3"/>
+    <rect x="960" y="655" width="120" height="4" rx="2"/><rect x="1090" y="690" width="260" height="4" rx="2"/>
+  </g>
+  <path d="M0 700 Q 400 680 800 700 T 1600 690 L1600 900 L0 900 Z" fill="#c9ab86" opacity=".9"/>
+  <g fill="#17303f" opacity=".85">
+    <rect x="118" y="470" width="12" height="230" rx="6"/>
+    <path d="M124 470 q-90 -40 -128 20 q60 -16 96 6 q-70 6 -104 60 q64 -34 108 -22 q-44 44 -30 92 q26 -66 74 -86 q14 44 56 66 q-18 -60 6 -96 q40 20 78 -8 q-64 -10 -88 -44 q34 -22 30 -70 q-30 58 -78 62z"/>
+    <rect x="1468" y="500" width="12" height="220" rx="6"/>
+    <path d="M1474 500 q80 -36 120 16 q-56 -14 -88 4 q64 4 96 52 q-60 -30 -100 -18 q40 40 26 86 q-24 -60 -68 -78 q-12 40 -50 60 q16 -54 -6 -86 q-36 18 -70 -6 q58 -10 80 -40 q-30 -20 -26 -62 q26 50 70 54z"/>
+  </g>
+  <rect width="1600" height="900" fill="#0b1b2b" opacity=".18"/>
+</svg>

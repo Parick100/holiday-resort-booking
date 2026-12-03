@@ -1,0 +1,24 @@
+﻿放真实照片的目录
+================
+把你下载的图片按下面的文件名放进这个目录，网站会自动改用真实照片；
+缺哪张就用原来那张手绘 SVG 顶上，不会报错。
+
+需要 6 个文件（jpg / jpeg / webp / png 都行，文件名必须一致）：
+
+  hero.jpg              首页大图（建议 1600x900 以上，横向）
+  room-1.jpg            标准双床房（建议 1200x800）
+  room-2.jpg            豪华大床房
+  room-3.jpg            家庭套房
+  exp-breakfast.jpg     "能做什么"里的早餐图（建议 1200x675）
+  exp-pool.jpg          泳池图
+
+可选：
+  gallery-1.jpg / gallery-2.jpg / gallery-3.jpg
+                        房型详情页画廊的补充图（没有就用上面几张）
+
+去哪找（免费可商用，注意看每个站点的授权）：
+  unsplash.com  搜索 hotel room / resort pool / lake view room
+  pexels.com    搜索 hotel bedroom / infinity pool
+  pixabay.com   搜索 hotel suite
+
+放好之后不用重启也行（页面每次请求都会检查），刷新浏览器即可。
