@@ -626,10 +626,10 @@ def console_shell(handler, title, body, active=''):
     side = ''.join(f'<a class="side-link {"active" if k==active else ""}" href="{h}">{t}</a>' for t, h, k in items)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>{escape(title)} · 员工控制台</title>{CSS}</head><body>
+<title>{escape(title)} · 员工控制台</title>{CSS}</head><body class="console-body">
 <header class="site-header"><div class="hwrap wrap">
   <a class="brand" href="/console/{u["role"].lower()}"><b>湖畔度假村</b><span>员工控制台</span></a>
-  <nav class="site-nav"><a class="active" href="#">{ROLE_CN[u["role"]]} · {escape(u["name"])}</a></nav>
+  <nav class="site-nav"><span class="console-role">{ROLE_CN[u["role"]]} · {escape(u["name"])}</span></nav>
   <div class="user-menu"><span class="avatar">{escape(u["name"][:1])}</span>
     <form method="post" action="/logout" style="margin:0"><button class="btn btn-ghost btn-sm">退出</button></form></div>
 </div></header>
@@ -676,7 +676,7 @@ def page_home(handler, q):
     for i, r in enumerate(avail_rows, 1):
         pic = photo('room-%d' % i, r['photo'])
         left = r['today_left'] or 0
-        stock = ('<span class="badge badge-warn">今天剩 %d 间</span>' % left if 0 < left <= 2
+        stock = ('<span class="badge badge-muted">今天剩 %d 间</span>' % left if 0 < left <= 2
                  else '<span class="badge badge-ok">今天有房</span>' if left > 2
                  else '<span class="badge badge-muted">今天已满</span>')
         cards += ('<a class="listing-card" href="/room/%d">'
@@ -736,7 +736,7 @@ def page_home(handler, q):
     <button class="btn btn-primary">查询空房</button></form></div>
 
 <div class="wrap section">
-  <div class="section-head"><h2>今天能订的房间</h2>
+  <div class="section-head"><h2>房型与今日余量</h2>
     <span class="muted">价格含双早，入住日前可免费取消</span></div>
   <div class="listing-grid">{cards}</div></div>
 
@@ -820,14 +820,14 @@ def page_room(handler, tid):
     cdb.close()
     have = {r['date']: r['n'] for r in inv}
     cal = ''
-    for k in range(30):
+    for k in range(28):
         d = date.today() + timedelta(days=k)
         n = have.get(d.isoformat(), 0)
         cls = 'is-full' if n == 0 else ('is-few' if n <= 1 else 'is-available')
         nxt = (d + timedelta(days=1)).isoformat()
         cal += ('<a class="cal-day ' + cls + '" href="/search?from=' + d.isoformat() +
                 '&to=' + nxt + '&rooms=1"><b>' + str(d.day) + '</b><span>' +
-                ('满' if n == 0 else str(n)) + '</span></a>')
+                (('%d月' % d.month) if d.day == 1 else ('满' if n == 0 else str(n))) + '</span></a>')
     main_pic = photo('room-%d' % tid, tp['photo'])
     hero_pic = photo('hero', '/static/img/hero.svg')
     bf_pic = photo('exp-breakfast', '/static/img/exp-breakfast.svg')
@@ -861,7 +861,7 @@ def page_room(handler, tid):
       <p class="muted">可住 {tp["capacity"]} 人 · {escape(tp["description"])}</p>
       <div class="divider"></div>
       <h2>设施</h2><ul class="amenities">{amen}</ul>
-      <h2>未来 30 天可订情况</h2>
+      <h2>未来 4 周可订情况</h2>
       <div class="avail-cal">{cal}</div>
       <p class="muted small">数字是当天可订房间数，「满」表示当天已订完；点一天直接查价。</p>
       <div class="divider"></div>
@@ -935,7 +935,7 @@ def page_search(handler, q):
   <div class="listing-body"><div class="listing-title">{escape(tp["name"])} {badge}</div>
     <div class="listing-meta">{escape(tp["description"])}</div>
     <div class="listing-meta">剩 {r["avail"]} 间 · {nights} 晚 × {want} 间</div>
-    <div class="listing-foot"><span class="price">{fmt(price)}</span>{action}</div></div></div>'''
+    <div class="listing-foot"><span class="price">{fmt(price)} <small>总价</small></span>{action}</div></div></div>'''
     base_q = '?from=%s&to=%s&rooms=%d' % (f, t, want)
     chips = ('<a class="chip %s" href="%s">全部房型</a>'
              '<a class="chip %s" href="%s&cap=2">适合 2 人</a>'
@@ -1190,7 +1190,7 @@ def page_member(handler, q=None):
                '<li><span>标准双床房 ¥380 / 晚</span><span>会员 ¥342</span></li>'
                '<li><span>豪华大床房 ¥520 / 晚</span><span>会员 ¥468</span></li>'
                '<li><span>家庭套房 ¥780 / 晚</span><span>会员 ¥702</span></li>'
-               '<li class="total"><span>住 2 晚标准房即可省回会费</span><span>省 ¥76 / 2 晚</span></li>'
+               '<li class="total"><span>住 6 晚标准房即可省回会费</span><span>省 ¥228 / 6 晚</span></li>'
                '</ul>')
 
     until = member_until(u['fee_paid_at'])
@@ -1223,7 +1223,7 @@ def page_member(handler, q=None):
         else:
             inner = (
             '<div class="member-hero"><div><h1 style="margin:0 0 6px">花 ¥200，全年 9 折</h1>'
-            '<p class="muted" style="margin:0">住 2 晚标准房就能省回来，之后每晚都在省。</p></div>'
+            '<p class="muted" style="margin:0">住 6 晚标准房就能省回来，之后每晚都在省。</p></div>'
             '<div class="member-cta"><div class="member-price">¥200<span class="muted"> / 12 个月</span></div>'
             '<form method="post" action="/member">'
             '<button class="btn btn-primary">立即开通</button></form>'
@@ -1445,7 +1445,7 @@ def page_manager(handler):
 <div class="stat-grid">
   <div class="stat"><div class="n">{total}</div><div class="t">订单总数</div></div>
   <div class="stat"><div class="n">{confirmed}</div><div class="t">已确认</div></div>
-  <div class="stat"><div class="n">{fmt(revenue)}</div><div class="t">已确认收入</div></div>
+  <div class="stat"><div class="n">{fmt(revenue)}</div><div class="t">已实现收入（含已完成）</div></div>
   <div class="stat"><div class="n">{members}</div><div class="t">会员数</div></div></div>
 <div class="panel"><h2 style="margin-top:0">最近订单</h2>
 <div class="table-wrap"><table class="table"><thead><tr><th>订单</th><th>客人</th><th>入住</th><th>金额</th><th>状态</th></tr></thead>
@@ -1633,10 +1633,14 @@ def page_waitlist_staff(handler):
                           (w['from_date'], w['to_date'], nights)).fetchone()['n']
         if w['state'] == 'WAITING':
             waiting += 1
+        if w['state'] == 'WAITING' and avail:
+            w_state = '可转预订'
+        else:
+            w_state = state_cn.get(w['state'] or 'WAITING', w['state'])
         flag = ('<span class="ok">现在可订 %d 间</span>' % avail) if avail else '<span class="muted">仍满</span>'
         trs.append('<tr><td>%s</td><td>%s → %s</td><td>%d 晚</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
             escape(w['type_name'] or '房型已删'), w['from_date'], w['to_date'], nights,
-            escape(w['guest_name'] or '—'), state_cn.get(w['state'] or 'WAITING', w['state']), flag))
+            escape(w['guest_name'] or '—'), w_state, flag))
     c.close()
     body = f'''<div class="page-head"><div><h1>候补名单</h1>
   <p class="muted">排队中 {waiting} 条。房晚释放后系统自动置为「已通知」，客人可在「我的行程」看到。</p></div></div>
@@ -1994,7 +1998,7 @@ FACILITIES = [
 
 
 def page_faq(handler, q):
-    items = ''.join('<details class="faq-item"><summary>%s</summary><p>%s</p></details>' % (
+    items = ''.join(('<details class="faq-item" open><summary>%s</summary><p>%s</p></details>' if i == 0 else '<details class="faq-item"><summary>%s</summary><p>%s</p></details>') % (
         escape(a), escape(b)) for a, b in FAQ)
     body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>常见问题</span></div>'

@@ -1736,3 +1736,22 @@ body.has-sticky { padding-bottom: 84px; }
   .table td,
   .table th { border-color: var(--rule-2); }
 }
+
+/* ---------- 第二轮 UX 复审（2026-12-05）：结构对齐与断点补丁 ---------- */
+.cal th{text-align:center}
+.cal th:first-child{text-align:left}
+.console-body .hwrap{max-width:none;padding:0 28px}
+.console-role{font-size:13px;color:var(--ink-3);letter-spacing:.04em}
+.cal-day.is-few span{color:var(--ink-3)}
+.table-wrap{overflow-x:auto}
+.console-body .table{min-width:760px}
+.console-body .table td:nth-child(3){white-space:nowrap}
+@media (max-width:1024px){
+  .kv dd{text-wrap:pretty}
+  .facts-strip{grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+@media (max-width:640px){
+  .avail-cal{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .cal-day{padding:12px 4px}
+  .facts-strip > div:last-child:nth-child(odd){grid-column:span 2}
+}
