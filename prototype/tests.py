@@ -623,12 +623,110 @@ def test_release_and_guards():
     case(g, 'J19 入住写入状态事件', st == 'CHECKED_IN' and ev == ('CONFIRMED', 'CHECKED_IN'), '%s %s' % (st, ev))
 
 
+def test_regressions():
+    """K 组：第二轮对抗测试发现并修复的 11 个缺陷，逐条钉住。"""
+    g = 'K 回归'
+    guest = Client(); guest.login('guest@demo')
+    mg = Client(); mg.login('manager@demo')
+
+    # K1 取消后房晚可以再次预订（booking_item 必须解绑）
+    guest.post('/book', {'type': 1, 'from': D(30), 'to': D(32), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    b1 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    guest.post('/pay/%d' % b1, {'method': 'ALIPAY'})
+    guest.post('/cancel/%d' % b1, {})
+    again = guest.post('/book', {'type': 1, 'from': D(30), 'to': D(32), 'rooms': 1})
+    case(g, 'K1 取消后同一房晚可再次预订', '/pay/' in (again[1] or ''), '%s %s' % (again[0], again[1]))
+
+    # K2 取消后支付被拒，且没有支付记录
+    con = sqlite3.connect(TMPDB, timeout=10)
+    b2 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    guest.post('/cancel/%d' % b2, {})
+    pay_after = guest.post('/pay/%d' % b2, {'method': 'ALIPAY'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    n_pay = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (b2,)).fetchone()[0]
+    con.close()
+    case(g, 'K2 取消后支付被拒', n_pay == 0 and '不需要再付款' in body(pay_after), '%d 条支付' % n_pay)
+
+    # K3 缺字段的预订请求不再 500
+    bad = guest.post('/book', {'from': D(38), 'to': D(39), 'rooms': 1})
+    case(g, 'K3 缺字段返回跳转而非 500', bad[0] != 500, 'status=%s' % bad[0])
+
+    # K4 rate=inf 被拒
+    r = mg.post('/console/manager/rates', {'type': 1, 'rate': 'inf'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    rate = con.execute('SELECT nightly_rate FROM room_type WHERE id=1').fetchone()[0]
+    con.close()
+    case(g, 'K4 非法房价不 500', r[0] != 500 and rate == 380, 'status=%s rate=%s' % (r[0], rate))
+
+    # K5 未知房型加房不 500
+    con = sqlite3.connect(TMPDB, timeout=10)
+    nb = con.execute('SELECT COUNT(*) FROM room').fetchone()[0]
+    con.close()
+    rr = mg.post('/console/rooms/manage', {'act': 'add', 'room_no': 'K5-999', 'type': 999})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    na = con.execute('SELECT COUNT(*) FROM room').fetchone()[0]
+    con.close()
+    case(g, 'K5 未知房型加房被拒', rr[0] != 500 and na == nb, 'status=%s %d->%d' % (rr[0], nb, na))
+
+    # K6 候补拒绝倒序/过去/未知房型
+    con = sqlite3.connect(TMPDB, timeout=10)
+    w0 = con.execute('SELECT COUNT(*) FROM waitlist').fetchone()[0]
+    con.close()
+    for params in ({'type': 3, 'from': D(40), 'to': D(39)},
+                   {'type': 3, 'from': D(-3), 'to': D(-2)},
+                   {'type': 999, 'from': D(40), 'to': D(42)}):
+        guest.post('/waitlist', params)
+    con = sqlite3.connect(TMPDB, timeout=10)
+    w1 = con.execute('SELECT COUNT(*) FROM waitlist').fetchone()[0]
+    con.close()
+    case(g, 'K6 非法候补不被受理', w1 == w0, '%d -> %d' % (w0, w1))
+
+    # K7 闪条能显示（取消后的提示）
+    html = body(guest.get('/my?ok=cancelled'))
+    case(g, 'K7 取消后的提示可见', '退款记录' in html, '')
+
+    # K8 调价后旧订单仍可按冻结价支付
+    guest.post('/book', {'type': 2, 'from': D(42), 'to': D(44), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    b8 = con.execute('SELECT id,rate FROM booking ORDER BY id DESC LIMIT 1').fetchone()
+    con.close()
+    mg.post('/console/manager/rates', {'type': 2, 'rate': '521'})
+    guest.post('/pay/%d' % b8[0], {'method': 'ALIPAY'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    paid = con.execute("SELECT COUNT(*) FROM payment WHERE booking_id=? AND kind='ROOM'", (b8[0],)).fetchone()[0]
+    con.close()
+    mg.post('/console/manager/rates', {'type': 2, 'rate': '520'})
+    case(g, 'K8 调价后旧订单仍可支付', paid == 1, 'rate_at_booking=%s paid=%d' % (b8[1], paid))
+
+    # K9 未付款取消不声称已退款
+    guest.post('/book', {'type': 1, 'from': D(46), 'to': D(47), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    b9 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    guest.post('/cancel/%d' % b9, {})
+    rc = body(guest.get('/bookings/%d' % b9))
+    case(g, 'K9 未付款取消不显示退款', '原支付渠道退回' not in rc, '')
+
+    # K10 种子评价三条都在
+    con = sqlite3.connect(TMPDB, timeout=10)
+    nrev = con.execute('SELECT COUNT(*) FROM review WHERE booking_id<0').fetchone()[0]
+    con.close()
+    case(g, 'K10 种子评价保留三条', nrev == 3, '%d 条' % nrev)
+
+    # K11 搜索页房间数夹紧
+    html = body(guest.get('/search?from=%s&to=%s&rooms=-1' % (D(48), D(49))))
+    case(g, 'K11 负房间数被夹紧', '¥-' not in html, '')
+
+
 def main():
     verbose = '--verbose' in sys.argv
     start_server()
     for fn in (test_auth, test_booking_flow, test_payment_guards, test_permissions,
                test_privacy, test_inventory, test_expiry, test_ui_blocks, test_staff_ops,
-               test_release_and_guards):
+               test_release_and_guards, test_regressions):
         try:
             fn()
         except Exception as e:

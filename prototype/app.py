@@ -106,9 +106,9 @@ def init_db():
             c.execute('INSERT INTO room(room_no,type_id) VALUES(?,?)', (no, tid))
         for e, (name, phone, role, _) in ACCOUNTS.items():
             c.execute('INSERT INTO users(email,name,phone,role) VALUES(?,?,?,?)', (e, name, phone, role))
-        for n, city, text, score in REVIEWS:
+        for i, (n, city, text, score) in enumerate(REVIEWS, 1):
             c.execute('INSERT INTO review(booking_id,user_id,score,text,created_at) VALUES(?,?,?,?,?)',
-                      (0, 0, score, f'{n}（{city}）：{text}', date.today().isoformat()))
+                      (-i, 0, score, f'{n}（{city}）：{text}', date.today().isoformat()))
         today = date.today()
         rooms = [r['id'] for r in c.execute('SELECT id FROM room')]
         for d in range(90):
@@ -136,6 +136,8 @@ def init_db():
     bcols1 = [r['name'] for r in c.execute('PRAGMA table_info(booking)')]
     if 'discount' not in bcols1:
         c.execute('ALTER TABLE booking ADD COLUMN discount INTEGER DEFAULT 0')
+    if 'rate' not in bcols1:
+        c.execute('ALTER TABLE booking ADD COLUMN rate INTEGER')
 
     # 迁移：候补闭环（state: WAITING/NOTIFIED/EXPIRED）
     wcols = [r['name'] for r in c.execute('PRAGMA table_info(waitlist)')]
@@ -329,11 +331,11 @@ def create_booking(uid, type_id, f, t, want):
         if disc:
             amount = int(round(amount * (1 - disc / 100.0)))
         now0 = datetime.now()
-        bid = c.execute('INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at,expires_at,discount) '
-                        'VALUES(?,?,?,?,?,?,?,?,?,?)',
+        bid = c.execute('INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,'
+                        'created_at,expires_at,discount,rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                         (uid, type_id, f, t, want, amount, 'PENDING',
                          now0.isoformat(timespec='seconds'),
-                         (now0 + timedelta(minutes=10)).isoformat(timespec='seconds'), disc)).lastrowid
+                         (now0 + timedelta(minutes=10)).isoformat(timespec='seconds'), disc, rate)).lastrowid
         try:
             c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
                       (bid, None, 'PENDING', 'guest', now0.isoformat(timespec='seconds')))
@@ -355,16 +357,19 @@ def pay_booking(uid, bid, method='ALIPAY'):
         return None, '请选择支付宝或微信支付。'
     c = db()
     try:
+        c.execute('BEGIN IMMEDIATE')
         b = c.execute('SELECT * FROM booking WHERE id=? AND user_id=?', (bid, uid)).fetchone()
         if not b:
-            return None, '订单不存在。'
+            c.rollback(); return None, '订单不存在。'
         if b['status'] != 'PENDING':
-            return None, '这笔订单不需要再付款。'
+            c.rollback(); return None, '这笔订单不需要再付款。'
         # 服务端重算应付金额：用下单时固化的折扣，会员后续开通/到期都不影响这张单
         nights = nights_between(b['check_in'], b['check_out'])
-        rate = c.execute('SELECT nightly_rate FROM room_type WHERE id=?', (b['type_id'],)).fetchone()
+        row = c.execute('SELECT nightly_rate FROM room_type WHERE id=?', (b['type_id'],)).fetchone()
+        # 用下单时冻结的房价；经理之后调价不影响已存在的订单
+        rate_now = b['rate'] if b['rate'] is not None else (row['nightly_rate'] if row else 0)
         disc = b['discount'] if b['discount'] is not None else 0
-        expect = (rate['nightly_rate'] if rate else 0) * nights * b['rooms']
+        expect = rate_now * nights * b['rooms']
         if disc:
             expect = int(round(expect * (1 - disc / 100.0)))
         if expect != b['amount']:
@@ -377,7 +382,10 @@ def pay_booking(uid, bid, method='ALIPAY'):
         now = datetime.now().isoformat(timespec='seconds')
         c.execute('INSERT INTO payment(booking_id,kind,amount,status,txn_id,idempotency_key,created_at,method) '
                   'VALUES(?,?,?,?,?,?,?,?)', (bid, 'ROOM', b['amount'], 'PAID', txn, key, now, method))
-        c.execute("UPDATE booking SET status='PAID', paid_at=?, expires_at=NULL WHERE id=?", (now, bid))
+        moved = c.execute("UPDATE booking SET status='PAID', paid_at=?, expires_at=NULL "
+                          "WHERE id=? AND status='PENDING'", (now, bid))
+        if moved.rowcount == 0:
+            c.rollback(); return None, '订单状态已变化，请刷新后再试。'
         c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
                   (bid, 'PENDING', 'PAID', 'guest', now))
         c.execute("UPDATE booking SET status='CONFIRMED', confirmed_at=? WHERE id=?", (now, bid))
@@ -402,13 +410,22 @@ def pay_booking(uid, bid, method='ALIPAY'):
 def cancel_booking(uid, bid):
     c = db()
     try:
+        c.execute('BEGIN IMMEDIATE')
         b = c.execute('SELECT * FROM booking WHERE id=? AND user_id=?', (bid, uid)).fetchone()
-        if not b: return False, '订单不存在。'
-        if b['status'] not in ('PENDING', 'CONFIRMED'): return False, '这个状态不能取消。'
+        if not b:
+            c.rollback(); return False, '订单不存在。'
+        if b['status'] not in ('PENDING', 'CONFIRMED'):
+            c.rollback(); return False, '这个状态不能取消。'
         if b['check_in'] <= date.today().isoformat(): return False, '入住当天及以后不能在线取消。'
         now = datetime.now().isoformat(timespec='seconds')
-        c.execute("UPDATE booking SET status='CANCELLED', cancel_reason=? WHERE id=?", ('客人自助取消', bid))
-        c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN (SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
+        go = c.execute("UPDATE booking SET status='CANCELLED', cancel_reason=? "
+                       "WHERE id=? AND status IN ('PENDING','CONFIRMED')", ('客人自助取消', bid))
+        if go.rowcount == 0:
+            c.rollback(); return False, '这个状态不能取消。'
+        c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN "
+                  "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
+        # 释放出来的房晚必须解除与原订单的绑定，否则唯一键会让它永远无法再被预订
+        c.execute('DELETE FROM booking_item WHERE booking_id=?', (bid,))
         c.execute('DELETE FROM reminder_job WHERE booking_id=?', (bid,))
         # 退款：写一条负数支付记录，账目可直接相加为 0（幂等键防重复）
         paid = c.execute("SELECT COALESCE(SUM(amount),0) s FROM payment WHERE booking_id=? AND status='PAID' "
@@ -441,6 +458,7 @@ def release_expired():
         c.execute("UPDATE booking SET status='EXPIRED', cancel_reason='超时未支付' WHERE id=?", (r['id'],))
         c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN "
                   "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (r['id'],))
+        c.execute('DELETE FROM booking_item WHERE booking_id=?', (r['id'],))
         c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
                   (r['id'], 'PENDING', 'EXPIRED', 'system', now))
         info = c.execute('SELECT type_id, check_in, check_out FROM booking WHERE id=?', (r['id'],)).fetchone()
@@ -880,7 +898,11 @@ def page_room(handler, tid):
 
 def page_search(handler, q):
     f = q.get('from', [''])[0]; t = q.get('to', [''])[0]
-    want = int(q.get('rooms', ['1'])[0] or 1)
+    try:
+        want = int(q.get('rooms', ['1'])[0] or 1)
+    except ValueError:
+        want = 1
+    want = max(1, min(5, want))
     cap_min = int(q.get('cap', ['0'])[0] or 0)
     if not f or not t or nights_between(f, t) <= 0:
         handler.redirect('/?err=range'); return ''
@@ -948,7 +970,11 @@ def page_book(handler, form):
     u = cookie_user(handler)
     if not u or u['role'] != 'GUEST':
         handler.redirect('/login'); return ''
-    bid, err = create_booking(u['id'], int(form['type'][0]), form['from'][0], form['to'][0], int(form['rooms'][0]))
+    try:
+        type_id = int(form['type'][0]); f = form['from'][0]; t = form['to'][0]; rooms = int(form['rooms'][0])
+    except (KeyError, ValueError, IndexError):
+        handler.redirect('/?err=bad'); return ''
+    bid, err = create_booking(u['id'], type_id, f, t, rooms)
     handler.redirect(f'/pay/{bid}' if not err else '/?err=' + ('full' if '满' in (err or '') else 'bad'))
     return ''
 
@@ -1042,6 +1068,7 @@ def page_my(handler, q=None):
     u = cookie_user(handler)
     if not u or u['role'] != 'GUEST':
         handler.redirect('/login'); return ''
+    expire_waitlist()
     c = db()
     rows = c.execute('''SELECT b.*, t.name AS type_name FROM booking b
         LEFT JOIN room_type t ON t.id=b.type_id WHERE b.user_id=? ORDER BY b.check_in ASC, b.id DESC''', (u['id'],)).fetchall()
@@ -1063,20 +1090,23 @@ def page_my(handler, q=None):
       <div class="muted">{escape(b["type_name"] or "房型待确认")} · {b["check_in"]} → {b["check_out"]} · {b["rooms"]} 间</div></div>
     <div style="text-align:right"><div class="price">{fmt(b["amount"])}</div>
       <div style="display:flex;gap:8px;margin-top:8px">{act}</div></div></div></div>'''
+    def qv(name):
+        v = q.get(name)
+        return (v[0] if isinstance(v, list) and v else v) or ''
     warn = ('<div class="alert alert-ok">订单已取消，房费已生成退款记录，按原支付渠道 1–3 个工作日到账。</div>'
-            if q.get('ok') == 'cancelled' else
+            if qv('ok') == 'cancelled' else
             '<div class="alert alert-ok">评价已提交，感谢你的入住反馈。</div>'
-            if q.get('ok') == 'reviewed' else
+            if qv('ok') == 'reviewed' else
             '<div class="alert alert-ok">已加入候补名单，有房间释放时我们会通知你。</div>'
             if q.get('waitlisted') else
             '<div class="alert alert-warn">这个房型这段时间还有房，可以直接下单，不必候补。</div>'
-            if q.get('err') == 'waitlist_free' else
+            if qv('err') == 'waitlist_free' else
             '<div class="alert alert-warn">候补登记失败，请重新选择日期。</div>'
-            if q.get('err') == 'waitlist' else
+            if qv('err') == 'waitlist' else
             '<div class="alert alert-warn">只有已完成的订单可以评价，且每单只能评一次。</div>'
-            if q.get('err') in ('review', 'review_done') else
+            if qv('err') in ('review', 'review_done') else
             '<div class="alert alert-warn">这笔订单当前不能取消（可能已入住，或已过可取消时间）。</div>'
-            if q.get('err') == 'cancel' else '')
+            if qv('err') == 'cancel' else '')
 
     # 候补：让客人看到自己排的队与是否已释放出房
     wl_rows = []
@@ -1431,7 +1461,7 @@ def page_rates(handler, q, form=None):
         try:
             tid = int(form['type'][0])
             rate_in = int(float(form['rate'][0]))
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, OverflowError):
             return console_shell(handler, '房价管理',
                                  '<div class="page-head"><h1>房价管理</h1></div>'
                                  '<div class="alert alert-warn">价格必须是数字。</div>', 'rates')
@@ -1491,9 +1521,13 @@ def page_reminders(handler):
     rows = c.execute('''SELECT r.*, b.check_in FROM reminder_job r JOIN booking b ON b.id=r.booking_id
         ORDER BY r.id DESC LIMIT 40''').fetchall()
     c.close()
+    label = {'SENT': ('已发送', 'pill-ok'), 'FAILED': ('失败 · 已告警', 'pill-warn'),
+             'QUEUED': ('待发送', 'pill-warn')}
     trs = ''.join(f'<tr><td>#{r["booking_id"]}</td><td>{r["check_in"]}</td><td>{escape(r["send_at"])}</td>'
-                  f'<td><span class="pill {"pill-ok" if r["state"]=="SENT" else "pill-warn"}">'
-                  f'{"已发送" if r["state"]=="SENT" else "待发送"}</span></td></tr>' for r in rows)
+                  f'<td><span class="pill {label.get(r["state"], ("未知", "pill-warn"))[1]}">'
+                  f'{label.get(r["state"], ("未知", "pill-warn"))[0]}</span>'
+                  f'{" · 重试 %d 次" % r["retries"] if r["state"] == "FAILED" and r["retries"] else ""}</td></tr>'
+                  for r in rows)
     body = f'''<div class="page-head"><div><h1>提醒任务</h1>
   <p class="muted">入住前一天 10:00 发送；真实系统在这里调用 SMTP。</p></div></div>
 <div class="panel"><div class="table-wrap"><table class="table"><thead><tr><th>订单</th><th>入住</th><th>计划发送</th><th>状态</th></tr></thead>
@@ -1623,6 +1657,7 @@ def page_cancel_staff(handler, bid):
         c.execute("UPDATE booking SET status='CANCELLED', cancel_reason=? WHERE id=?", ('员工取消', bid))
         c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN "
                   "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
+        c.execute('DELETE FROM booking_item WHERE booking_id=?', (bid,))
         c.execute('DELETE FROM reminder_job WHERE booking_id=?', (bid,))
         paid = c.execute("SELECT COALESCE(SUM(amount),0) s FROM payment WHERE booking_id=? "
                          "AND status='PAID' AND kind='ROOM'", (bid,)).fetchone()['s']
@@ -1748,8 +1783,11 @@ def page_receipt(handler, bid):
     timeline = ''
     names = {'PENDING': '已创建', 'CONFIRMED': '已确认', 'CHECKED_IN': '已入住', 'COMPLETED': '已完成'}
     refund_row = ''
-    if b['status'] == 'CANCELLED':
-        refund_row = ('<dt>退款</dt><dd>房费原路退回，支付宝/微信一般 1–3 个工作日到账；会员费不退款</dd>')
+    c_ref = db()
+    has_refund = c_ref.execute("SELECT 1 FROM payment WHERE booking_id=? AND kind='REFUND'", (bid,)).fetchone()
+    c_ref.close()
+    if b['status'] == 'CANCELLED' and has_refund:
+        refund_row = ('<dt>退款</dt><dd>房费已按原支付渠道退回，支付宝/微信一般 1–3 个工作日到账；会员费不退款</dd>')
     for i, st in enumerate(steps):
         cls = 'done' if 0 <= i <= cur else ''
         timeline += '<li class="%s"><span>%s</span></li>' % (cls, names[st])
@@ -1781,9 +1819,15 @@ def page_waitlist_post(handler, form):
     try:
         tid = int(form['type'][0])
         f, t = form['from'][0], form['to'][0]
-        date.fromisoformat(f); date.fromisoformat(t)
+        fd, td = date.fromisoformat(f), date.fromisoformat(t)
     except (KeyError, ValueError):
         handler.redirect('/my?err=waitlist'); return ''
+    if td <= fd or fd < date.today():
+        handler.redirect('/my?err=waitlist'); return ''
+    c0 = db()
+    if not c0.execute('SELECT id FROM room_type WHERE id=?', (tid,)).fetchone():
+        c0.close(); handler.redirect('/my?err=waitlist'); return ''
+    c0.close()
     # 候补只在真正满房时受理：还有房就直接去订，不要制造无意义的排队
     rows, _nights = search_rooms(f, t, 1)
     avail = next((x['avail'] for x in rows if x['tp']['id'] == tid), 0)
@@ -1839,9 +1883,14 @@ def page_rooms_manage(handler, q, form=None):
         act = form.get('act', [''])[0]
         if act == 'add':
             no = (form.get('room_no', [''])[0] or '').strip()
-            tid = int(form.get('type', ['1'])[0])
+            try:
+                tid = int(form.get('type', ['1'])[0])
+            except ValueError:
+                tid = 0
             c = db()
-            if not no:
+            if not c.execute('SELECT id FROM room_type WHERE id=?', (tid,)).fetchone():
+                msg = '房型不存在。'
+            elif not no:
                 msg = '房号不能为空。'
             elif c.execute('SELECT id FROM room WHERE room_no=?', (no,)).fetchone():
                 msg = '房号 %s 已存在。' % no
@@ -2181,7 +2230,7 @@ class App(http.server.BaseHTTPRequestHandler):
             n = int(self.headers.get('Content-Length', 0))
             form = parse_qs(self.rfile.read(n).decode('utf-8'), keep_blank_values=True)
         # 会改状态的路径不接受 GET：避免一个链接或预取就把订单办了入住
-        mutating = ('/console/front_desk/checkin/', '/console/front_desk/checkout/',
+        mutating = ('/cancel/', '/console/front_desk/checkin/', '/console/front_desk/checkout/',
                     '/console/housekeeping/done/', '/console/bookings/cancel/',
                     '/console/staff/toggle/', '/console/staff/reset/')
         if method == 'GET' and path.startswith(mutating):
