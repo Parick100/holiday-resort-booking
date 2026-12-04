@@ -132,6 +132,35 @@ def init_db():
     if 'type_id' not in bcols:
         c.execute('ALTER TABLE booking ADD COLUMN type_id INTEGER')
 
+    # 迁移：折扣固化（下单时的会员状态决定金额，之后不受会员变化影响）
+    bcols1 = [r['name'] for r in c.execute('PRAGMA table_info(booking)')]
+    if 'discount' not in bcols1:
+        c.execute('ALTER TABLE booking ADD COLUMN discount INTEGER DEFAULT 0')
+
+    # 迁移：候补闭环（state: WAITING/NOTIFIED/EXPIRED）
+    wcols = [r['name'] for r in c.execute('PRAGMA table_info(waitlist)')]
+    for col, ddl in [('state', "ALTER TABLE waitlist ADD COLUMN state TEXT DEFAULT 'WAITING'"),
+                     ('notified_at', 'ALTER TABLE waitlist ADD COLUMN notified_at TEXT')]:
+        if col not in wcols:
+            c.execute(ddl)
+
+    # 索引：搜索按日期 + 状态过滤
+    c.execute('CREATE INDEX IF NOT EXISTS idx_inv_date ON room_inventory(date,status)')
+
+    # 评价：一单只能评一次（先去重老数据）
+    dups = c.execute('SELECT booking_id FROM review GROUP BY booking_id HAVING COUNT(*)>1').fetchall()
+    for d in dups:
+        c.execute('DELETE FROM review WHERE booking_id=? AND id NOT IN '
+                  '(SELECT MIN(id) FROM review WHERE booking_id=?)', (d['booking_id'], d['booking_id']))
+    c.execute('CREATE UNIQUE INDEX IF NOT EXISTS ux_review_booking ON review(booking_id)')
+
+    # 审计日志：只允许追加
+    c.execute('''CREATE TRIGGER IF NOT EXISTS access_log_no_update BEFORE UPDATE ON access_log
+                 BEGIN SELECT RAISE(ABORT, 'access_log is append-only'); END''')
+    c.execute('''CREATE TRIGGER IF NOT EXISTS access_log_no_delete BEFORE DELETE ON access_log
+                 BEGIN SELECT RAISE(ABORT, 'access_log is append-only'); END''')
+    c.commit()
+
     # 迁移：补登录相关列（老库可能没有）
     cols = [r['name'] for r in c.execute('PRAGMA table_info(users)')]
     for col, ddl in [('password_hash', 'ALTER TABLE users ADD COLUMN password_hash TEXT'),
@@ -255,10 +284,27 @@ def search_rooms(f, t, want):
 
 
 def create_booking(uid, type_id, f, t, want):
+    try:
+        want = int(want)
+    except (TypeError, ValueError):
+        return None, '房间数不合法。'
+    if not (1 <= want <= 5):
+        return None, '每单可订 1–5 间房。'
+    try:
+        f = date.fromisoformat(f).isoformat()
+        t = date.fromisoformat(t).isoformat()
+    except (TypeError, ValueError):
+        return None, '日期格式不对。'
+    nights = nights_between(f, t)
+    if nights < 1:
+        return None, '离店日期必须晚于入住日期。'
+    if nights > 30:
+        return None, '单次预订最长 30 晚。'
+    if f < date.today().isoformat():
+        return None, '不能预订过去的日期。'
     c = db()
     try:
         c.execute('BEGIN IMMEDIATE')
-        nights = nights_between(f, t)
         rooms = c.execute('''SELECT i.room_id FROM room_inventory i JOIN room r ON r.id=i.room_id
               WHERE r.type_id=? AND i.status='AVAILABLE' AND i.date>=? AND i.date<? AND r.status='AVAILABLE'
               GROUP BY i.room_id HAVING COUNT(*)=? ORDER BY i.room_id LIMIT ?''',
@@ -277,15 +323,17 @@ def create_booking(uid, type_id, f, t, want):
         rate = c.execute('SELECT nightly_rate FROM room_type WHERE id=?', (type_id,)).fetchone()['nightly_rate']
         mr = c.execute('SELECT is_member, fee_paid_at FROM users WHERE id=?', (uid,)).fetchone()
         member = is_active_member(mr)
+        # 折扣在下单时固化，之后会员开通/到期都不再改变这张订单的应付金额
+        disc = int(round(MEMBER_DISCOUNT * 100)) if member else 0
         amount = rate * nights * want
-        if member:
-            amount = int(round(amount * (1 - MEMBER_DISCOUNT)))
+        if disc:
+            amount = int(round(amount * (1 - disc / 100.0)))
         now0 = datetime.now()
-        bid = c.execute('INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at,expires_at) '
-                        'VALUES(?,?,?,?,?,?,?,?,?)',
+        bid = c.execute('INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at,expires_at,discount) '
+                        'VALUES(?,?,?,?,?,?,?,?,?,?)',
                         (uid, type_id, f, t, want, amount, 'PENDING',
                          now0.isoformat(timespec='seconds'),
-                         (now0 + timedelta(minutes=10)).isoformat(timespec='seconds'))).lastrowid
+                         (now0 + timedelta(minutes=10)).isoformat(timespec='seconds'), disc)).lastrowid
         try:
             c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
                       (bid, None, 'PENDING', 'guest', now0.isoformat(timespec='seconds')))
@@ -302,6 +350,7 @@ def create_booking(uid, type_id, f, t, want):
 
 def pay_booking(uid, bid, method='ALIPAY'):
     """模拟支付：方式白名单 + 服务端重算金额 + PAID -> CONFIRMED + 事件留痕。"""
+    method = (method or '').strip().upper()
     if method not in ('ALIPAY', 'WECHAT'):
         return None, '请选择支付宝或微信支付。'
     c = db()
@@ -311,14 +360,13 @@ def pay_booking(uid, bid, method='ALIPAY'):
             return None, '订单不存在。'
         if b['status'] != 'PENDING':
             return None, '这笔订单不需要再付款。'
-        # 服务端重算应付金额，防止前端改价
+        # 服务端重算应付金额：用下单时固化的折扣，会员后续开通/到期都不影响这张单
         nights = nights_between(b['check_in'], b['check_out'])
         rate = c.execute('SELECT nightly_rate FROM room_type WHERE id=?', (b['type_id'],)).fetchone()
-        mr2 = c.execute('SELECT is_member, fee_paid_at FROM users WHERE id=?', (uid,)).fetchone()
-        member = is_active_member(mr2)
+        disc = b['discount'] if b['discount'] is not None else 0
         expect = (rate['nightly_rate'] if rate else 0) * nights * b['rooms']
-        if member:
-            expect = int(round(expect * (1 - MEMBER_DISCOUNT)))
+        if disc:
+            expect = int(round(expect * (1 - disc / 100.0)))
         if expect != b['amount']:
             return None, '订单金额已变动，请返回订单页确认后再支付。'
         key = 'BK%d-ROOM' % bid
@@ -337,7 +385,9 @@ def pay_booking(uid, bid, method='ALIPAY'):
                   (bid, 'PAID', 'CONFIRMED', 'system', now))
         c.execute("UPDATE room_inventory SET status='BOOKED' WHERE id IN "
                   "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
-        send = (datetime.fromisoformat(b['check_in']) - timedelta(days=1)).replace(hour=10, minute=0)
+        # 到店提醒：入住当天 14:00 前 24 小时（SRS FR-BKG-002）
+        checkin_dt = datetime.fromisoformat(b['check_in']).replace(hour=14, minute=0)
+        send = checkin_dt - timedelta(hours=24)
         c.execute('INSERT OR REPLACE INTO reminder_job(booking_id,send_at,state) VALUES(?,?,?)',
                   (bid, send.isoformat(timespec='minutes'), 'QUEUED'))
         c.commit()
@@ -356,10 +406,26 @@ def cancel_booking(uid, bid):
         if not b: return False, '订单不存在。'
         if b['status'] not in ('PENDING', 'CONFIRMED'): return False, '这个状态不能取消。'
         if b['check_in'] <= date.today().isoformat(): return False, '入住当天及以后不能在线取消。'
-        c.execute("UPDATE booking SET status='CANCELLED' WHERE id=?", (bid,))
+        now = datetime.now().isoformat(timespec='seconds')
+        c.execute("UPDATE booking SET status='CANCELLED', cancel_reason=? WHERE id=?", ('客人自助取消', bid))
         c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN (SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
         c.execute('DELETE FROM reminder_job WHERE booking_id=?', (bid,))
-        c.commit(); return True, None
+        # 退款：写一条负数支付记录，账目可直接相加为 0（幂等键防重复）
+        paid = c.execute("SELECT COALESCE(SUM(amount),0) s FROM payment WHERE booking_id=? AND status='PAID' "
+                         "AND kind='ROOM'", (bid,)).fetchone()['s']
+        if paid:
+            c.execute("INSERT OR IGNORE INTO payment(booking_id,kind,amount,status,txn_id,idempotency_key,created_at,method) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (bid, 'REFUND', -paid, 'REFUNDED', 'RFD%d' % bid,
+                       'BK%d-REFUND' % bid, now, 'ORIGINAL'))
+        try:
+            c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
+                      (bid, b['status'], 'CANCELLED', 'guest', now))
+        except Exception:
+            pass
+        c.commit()
+        notify_waitlist(b['type_id'], b['check_in'], b['check_out'])
+        return True, None
     finally:
         c.close()
 
@@ -368,6 +434,7 @@ def release_expired():
     """超过 10 分钟未付款：置 EXPIRED 并释放库存（DS §7.2 承诺）。"""
     c = db()
     now = datetime.now().isoformat(timespec='seconds')
+    released = []
     rows = c.execute("SELECT id FROM booking WHERE status='PENDING' AND expires_at IS NOT NULL AND expires_at<=?",
                      (now,)).fetchall()
     for r in rows:
@@ -376,18 +443,66 @@ def release_expired():
                   "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (r['id'],))
         c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
                   (r['id'], 'PENDING', 'EXPIRED', 'system', now))
+        info = c.execute('SELECT type_id, check_in, check_out FROM booking WHERE id=?', (r['id'],)).fetchone()
+        released.append((info['type_id'], info['check_in'], info['check_out']))
     if rows:
         c.commit()
     c.close()
+    for tid, f, t in released:
+        notify_waitlist(tid, f, t)
     return len(rows)
 
 
+def notify_waitlist(type_id, from_date, to_date):
+    """房晚重新可售时，把同房型、日期有重叠的候补置为「已通知」。"""
+    if not type_id:
+        return 0
+    c = db()
+    try:
+        now = datetime.now().isoformat(timespec='seconds')
+        rows = c.execute("SELECT id FROM waitlist WHERE type_id=? AND state='WAITING' "
+                         "AND from_date<? AND to_date>?", (type_id, to_date, from_date)).fetchall()
+        for r in rows:
+            c.execute("UPDATE waitlist SET state='NOTIFIED', notified=1, notified_at=? WHERE id=?",
+                      (now, r['id']))
+        if rows:
+            c.commit()
+        return len(rows)
+    finally:
+        c.close()
+
+
+def expire_waitlist():
+    """出发日期已过的候补归档，避免队列里堆历史。"""
+    c = db()
+    try:
+        n = c.execute("UPDATE waitlist SET state='EXPIRED' "
+                      "WHERE state IN ('WAITING','NOTIFIED') AND to_date<?",
+                      (date.today().isoformat(),)).rowcount
+        c.commit()
+    finally:
+        c.close()
+    return n
+
+
 def run_reminders():
+    """发送到店提醒。REMINDER_FAIL=1 时模拟通道故障，用于演示重试与告警。"""
+    fail = os.environ.get('REMINDER_FAIL') == '1'
     c = db()
     rows = c.execute("SELECT * FROM reminder_job WHERE state='QUEUED' AND send_at<=?",
                      (datetime.now().isoformat(timespec='minutes'),)).fetchall()
     for r in rows:
-        c.execute("UPDATE reminder_job SET state='SENT' WHERE id=?", (r['id'],))
+        if fail:
+            n = (r['retries'] or 0) + 1
+            state = 'FAILED' if n >= 3 else 'QUEUED'
+            c.execute('UPDATE reminder_job SET retries=?, state=? WHERE id=?', (n, state, r['id']))
+            if state == 'FAILED':
+                c.execute('INSERT INTO access_log(actor_id,target_type,target_id,field,purpose,at) '
+                          'VALUES(?,?,?,?,?,?)',
+                          (0, 'reminder', r['booking_id'], 'reminder_alert',
+                           '连续三次发送失败，需人工电话联系', datetime.now().isoformat(timespec='seconds')))
+        else:
+            c.execute("UPDATE reminder_job SET state='SENT', retries=0 WHERE id=?", (r['id'],))
     c.commit(); c.close()
     return len(rows)
 
@@ -410,6 +525,10 @@ def cookie_user(handler):
         return None
     SESSIONS[sid] = (uid, _t.time())
     c = db(); u = c.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone(); c.close()
+    # 停用账号立刻失效：不等会话过期，也不要求对方先退出
+    if u and (u['status'] or 'ACTIVE') != 'ACTIVE':
+        SESSIONS.pop(sid, None)
+        return None
     return u
 
 
@@ -429,7 +548,7 @@ def guest_shell(handler, title, body, active=''):
                  f'<form method="post" action="/logout" style="margin:0">'
                  f'<button class="btn btn-ghost btn-sm">退出</button></form></div>')
     else:
-        right = '<a href="/login" class="btn btn-ghost btn-sm">员工登录</a>'
+        right = '<a href="/login" class="btn btn-ghost btn-sm">登录</a>'
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{escape(title)} · 湖畔度假村</title>{CSS}</head><body>
@@ -462,11 +581,13 @@ SIDE = {
                    ('今日退房', '/console/front_desk?tab=dep', 'dep'),
                    ('预订管理', '/console/bookings', 'bk'),
                    ('房态日历', '/console/rooms', 'cal'),
-                   ('客人资料', '/console/front_desk/guests', 'guests')],
+                   ('客人资料', '/console/front_desk/guests', 'guests'),
+                   ('候补名单', '/console/waitlist', 'wait')],
     'HOUSEKEEPING': [('今日房态', '/console/housekeeping', 'rooms'),
                      ('房态日历', '/console/rooms', 'cal')],
     'MANAGER': [('经营看板', '/console/manager', 'dash'),
                 ('预订管理', '/console/bookings', 'bk'),
+                ('候补名单', '/console/waitlist', 'wait'),
                 ('房态日历', '/console/rooms', 'cal'),
                 ('房量管理', '/console/rooms/manage', 'rooms'),
                 ('房价管理', '/console/manager/rates', 'rates'),
@@ -583,10 +704,10 @@ def page_home(handler, q):
     faq3 = ''.join('<details class="faq-item"><summary>%s</summary><p>%s</p></details>' % (
         escape(a), escape(b)) for a, b in FAQ[:3])
 
-    body = f'''<section class="hero hero-photo" style="background-image:linear-gradient(180deg,rgba(12,26,40,.58),rgba(12,26,40,.18)),url('{photo('hero', '/static/img/hero.svg')}')">
+    body = f'''<section class="hero hero-photo" style="background-image:url('{photo('hero', '/static/img/hero.svg')}')">
   <div class="wrap hero-inner"><h1>在湖畔，住进一个周末</h1>
-  <p>含双早 · 入住日前免费取消 · 下单锁房 10 分钟</p></div></section>
-<div class="wrap" style="margin-top:-34px">{tip_html}
+  <p class="hero-sub">含双早 · 入住日前免费取消 · 下单锁房 10 分钟</p></div></section>
+<div class="wrap">{tip_html}
   <form class="search-card" method="get" action="/search">
     <div class="field"><label for="q-from">入住</label>
       <input id="q-from" type="date" name="from" value="{today}" min="{today}" required></div>
@@ -723,7 +844,7 @@ def page_room(handler, tid):
       <h2>设施</h2><ul class="amenities">{amen}</ul>
       <h2>未来 30 天可订情况</h2>
       <div class="avail-cal">{cal}</div>
-      <p class="muted small">浅色数字是当天可订房间数，深色表示已满；点一天直接查价。</p>
+      <p class="muted small">数字是当天可订房间数，「满」表示当天已订完；点一天直接查价。</p>
       <div class="divider"></div>
       <h2>入住须知</h2>
       <ul class="rules"><li>入住 14:00 之后，退房 12:00 之前</li>
@@ -922,7 +1043,7 @@ def page_my(handler, q=None):
         handler.redirect('/login'); return ''
     c = db()
     rows = c.execute('''SELECT b.*, t.name AS type_name FROM booking b
-        LEFT JOIN room_type t ON t.id=b.type_id WHERE b.user_id=? ORDER BY b.id DESC''', (u['id'],)).fetchall()
+        LEFT JOIN room_type t ON t.id=b.type_id WHERE b.user_id=? ORDER BY b.check_in ASC, b.id DESC''', (u['id'],)).fetchall()
     c.close()
     items = ''
     for b in rows:
@@ -941,12 +1062,39 @@ def page_my(handler, q=None):
       <div class="muted">{escape(b["type_name"] or "房型待确认")} · {b["check_in"]} → {b["check_out"]} · {b["rooms"]} 间</div></div>
     <div style="text-align:right"><div class="price">{fmt(b["amount"])}</div>
       <div style="display:flex;gap:8px;margin-top:8px">{act}</div></div></div></div>'''
-    warn = ('<div class="alert alert-ok">订单已取消，房费将原路退回（1–3 个工作日）。</div>'
+    warn = ('<div class="alert alert-ok">订单已取消，房费已生成退款记录，按原支付渠道 1–3 个工作日到账。</div>'
             if q.get('ok') == 'cancelled' else
+            '<div class="alert alert-ok">评价已提交，感谢你的入住反馈。</div>'
+            if q.get('ok') == 'reviewed' else
             '<div class="alert alert-ok">已加入候补名单，有房间释放时我们会通知你。</div>'
             if q.get('waitlisted') else
+            '<div class="alert alert-warn">这个房型这段时间还有房，可以直接下单，不必候补。</div>'
+            if q.get('err') == 'waitlist_free' else
+            '<div class="alert alert-warn">候补登记失败，请重新选择日期。</div>'
+            if q.get('err') == 'waitlist' else
+            '<div class="alert alert-warn">只有已完成的订单可以评价，且每单只能评一次。</div>'
+            if q.get('err') in ('review', 'review_done') else
             '<div class="alert alert-warn">这笔订单当前不能取消（可能已入住，或已过可取消时间）。</div>'
             if q.get('err') == 'cancel' else '')
+
+    # 候补：让客人看到自己排的队与是否已释放出房
+    wl_rows = []
+    c3 = db()
+    wl_rows = c3.execute('''SELECT w.*, t.name AS type_name FROM waitlist w
+                            LEFT JOIN room_type t ON t.id=w.type_id
+                            WHERE w.user_id=? ORDER BY w.id DESC LIMIT 5''', (u['id'],)).fetchall()
+    c3.close()
+    state_cn = {'WAITING': '排队中', 'NOTIFIED': '有房了，可去预订', 'EXPIRED': '已过期'}
+    wl = ''
+    for w in wl_rows:
+        hint = ('<a class="btn btn-primary btn-sm" href="/search?from=%s&to=%s&rooms=1">去预订</a>'
+                % (w['from_date'], w['to_date'])) if (w['state'] or '') == 'NOTIFIED' else ''
+        wl += ('<div class="panel" style="margin-bottom:14px"><div style="display:flex;'
+               'justify-content:space-between;gap:16px;flex-wrap:wrap"><div>'
+               '<b>%s</b> <span class="muted">%s → %s</span>'
+               '<div class="muted">%s</div></div><div>%s</div></div></div>') % (
+            escape(w['type_name'] or '房型已删'), w['from_date'], w['to_date'],
+            state_cn.get(w['state'] or 'WAITING', w['state']), hint)
     reviews = ''
     c2 = db()
     done = c2.execute("SELECT id FROM booking WHERE user_id=? AND status='COMPLETED' ORDER BY id DESC LIMIT 3", (u['id'],)).fetchall()
@@ -965,6 +1113,7 @@ def page_my(handler, q=None):
   <div class="page-head"><h1>我的行程</h1></div>
   {warn}
   {items or '<div class="empty">还没有订单<br><a class="btn btn-primary" href="/" style="margin-top:16px">去找房间</a></div>'}
+  {(('<div class="section-head" style="margin-top:48px"><h2>我的候补</h2></div>' + wl) if wl else '')}
   {reviews}
 </div>'''
     return guest_shell(handler, '我的行程', body, 'my')
@@ -1070,7 +1219,7 @@ def page_member(handler, q=None):
 
     dup = ('<div class="alert alert-ok">你已经是会员，本次未重复扣费。</div>'
            if q.get('already') else '')
-    body = ('<div class="wrap" style="padding-top:28px;max-width:920px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>会员</span></div>' + dup + inner + '</div>')
     return guest_shell(handler, '会员', body, 'member')
 
@@ -1132,6 +1281,8 @@ def page_checkin(handler, bid):
         return console_shell(handler, '入住', '<div class="alert alert-warn">只有已确认、且是今天到店的订单才能办理入住。</div>', 'arr')
     c.execute("UPDATE booking SET status='CHECKED_IN' WHERE id=?", (bid,))
     c.execute("UPDATE room_inventory SET status='OCCUPIED' WHERE id IN (SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
+    c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
+              (bid, 'CONFIRMED', 'CHECKED_IN', 'front_desk', datetime.now().isoformat(timespec='seconds')))
     rooms = [r['room_no'] for r in c.execute(
         '''SELECT DISTINCT r.room_no FROM booking_item bi JOIN room_inventory i ON i.id=bi.inventory_id
            JOIN room r ON r.id=i.room_id WHERE bi.booking_id=? ORDER BY r.room_no''', (bid,))]
@@ -1153,6 +1304,8 @@ def page_checkout(handler, bid):
         return console_shell(handler, '退房', '<div class="alert alert-warn">只有已办理入住的订单才能退房。</div>', 'dep')
     c.execute("UPDATE booking SET status='COMPLETED' WHERE id=?", (bid,))
     c.execute("UPDATE room_inventory SET status='CLEANING' WHERE id IN (SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
+    c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
+              (bid, 'CHECKED_IN', 'COMPLETED', 'front_desk', datetime.now().isoformat(timespec='seconds')))
     c.commit(); c.close()
     log_access(u['id'], 'booking', bid, 'checkout', '办理退房')
     handler.redirect('/console/front_desk?tab=dep'); return ''
@@ -1274,13 +1427,23 @@ def page_rates(handler, q, form=None):
     if not u or u['role'] != 'MANAGER':
         handler.redirect('/login?err=staff'); return ''
     if form:
+        try:
+            tid = int(form['type'][0])
+            rate_in = int(float(form['rate'][0]))
+        except (KeyError, ValueError):
+            return console_shell(handler, '房价管理',
+                                 '<div class="page-head"><h1>房价管理</h1></div>'
+                                 '<div class="alert alert-warn">价格必须是数字。</div>', 'rates')
+        if not (100 <= rate_in <= 100000):
+            return console_shell(handler, '房价管理',
+                                 '<div class="page-head"><h1>房价管理</h1></div>'
+                                 '<div class="alert alert-warn">房价需在 100–100000 元之间。</div>', 'rates')
         c = db()
-        old = c.execute('SELECT nightly_rate FROM room_type WHERE id=?', (int(form['type'][0]),)).fetchone()
-        c.execute('UPDATE room_type SET nightly_rate=? WHERE id=?',
-                  (int(form['rate'][0]), int(form['type'][0])))
+        old = c.execute('SELECT nightly_rate FROM room_type WHERE id=?', (tid,)).fetchone()
+        c.execute('UPDATE room_type SET nightly_rate=? WHERE id=?', (rate_in, tid))
         c.commit(); c.close()
-        log_access(u['id'], 'room_type', int(form['type'][0]), 'rate',
-                   '改价 %s -> %s' % (old['nightly_rate'] if old else '?', form['rate'][0]))
+        log_access(u['id'], 'room_type', tid, 'rate',
+                   '改价 %s -> %s' % (old['nightly_rate'] if old else '?', rate_in))
         handler.redirect('/console/manager/rates'); return ''
     c = db(); types = c.execute('SELECT * FROM room_type ORDER BY id').fetchall(); c.close()
     trs = ''.join(f'''<tr><td>{escape(t["name"])}</td><td>{fmt(t["nightly_rate"])}</td>
@@ -1411,19 +1574,69 @@ def page_bookings(handler, q):
     return console_shell(handler, '预订管理', body, 'bk')
 
 
+def page_waitlist_staff(handler):
+    """员工端候补名单：前台与经理可见，按登记时间排队，并提示当下是否已可订。"""
+    u = cookie_user(handler)
+    if not u or u['role'] not in ('FRONT_DESK', 'MANAGER'):
+        handler.redirect('/login?err=staff'); return ''
+    expire_waitlist()
+    c = db()
+    rows = c.execute('''SELECT w.*, t.name AS type_name, us.name AS guest_name
+                        FROM waitlist w
+                        LEFT JOIN room_type t ON t.id=w.type_id
+                        LEFT JOIN users us ON us.id=w.user_id
+                        ORDER BY CASE w.state WHEN 'WAITING' THEN 0 WHEN 'NOTIFIED' THEN 1 ELSE 2 END,
+                                 w.created_at''').fetchall()
+    state_cn = {'WAITING': '排队中', 'NOTIFIED': '已通知', 'EXPIRED': '已过期'}
+    trs = []
+    waiting = 0
+    for w in rows:
+        nights = nights_between(w['from_date'], w['to_date'])
+        avail = c.execute('''SELECT COUNT(*) n FROM (
+                SELECT room_id FROM room_inventory WHERE status='AVAILABLE'
+                  AND date>=? AND date<? GROUP BY room_id HAVING COUNT(*)=?)''',
+                          (w['from_date'], w['to_date'], nights)).fetchone()['n']
+        if w['state'] == 'WAITING':
+            waiting += 1
+        flag = ('<span class="ok">现在可订 %d 间</span>' % avail) if avail else '<span class="muted">仍满</span>'
+        trs.append('<tr><td>%s</td><td>%s → %s</td><td>%d 晚</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+            escape(w['type_name'] or '房型已删'), w['from_date'], w['to_date'], nights,
+            escape(w['guest_name'] or '—'), state_cn.get(w['state'] or 'WAITING', w['state']), flag))
+    c.close()
+    body = f'''<div class="page-head"><div><h1>候补名单</h1>
+  <p class="muted">排队中 {waiting} 条。房晚释放后系统自动置为「已通知」，客人可在「我的行程」看到。</p></div></div>
+<div class="panel"><div class="table-wrap"><table class="table">
+<thead><tr><th>房型</th><th>期望日期</th><th>晚数</th><th>客人</th><th>状态</th><th>当前可订</th></tr></thead>
+<tbody>{''.join(trs) or '<tr><td colspan="6" class="muted">暂无候补登记</td></tr>'}</tbody></table></div></div>'''
+    return console_shell(handler, '候补名单', body, 'wait')
+
+
 def page_cancel_staff(handler, bid):
     u = cookie_user(handler)
     if not u or u['role'] != 'MANAGER':
         handler.redirect('/login?err=staff'); return ''
     c = db()
-    b = c.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()
+    b = c.execute('SELECT * FROM booking WHERE id=?', (bid,)).fetchone()
     if b and b['status'] in ('PENDING', 'CONFIRMED'):
-        c.execute("UPDATE booking SET status='CANCELLED' WHERE id=?", (bid,))
+        now = datetime.now().isoformat(timespec='seconds')
+        c.execute("UPDATE booking SET status='CANCELLED', cancel_reason=? WHERE id=?", ('员工取消', bid))
         c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN "
                   "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
         c.execute('DELETE FROM reminder_job WHERE booking_id=?', (bid,))
+        paid = c.execute("SELECT COALESCE(SUM(amount),0) s FROM payment WHERE booking_id=? "
+                         "AND status='PAID' AND kind='ROOM'", (bid,)).fetchone()['s']
+        if paid:
+            c.execute("INSERT OR IGNORE INTO payment(booking_id,kind,amount,status,txn_id,idempotency_key,"
+                      "created_at,method) VALUES(?,?,?,?,?,?,?,?)",
+                      (bid, 'REFUND', -paid, 'REFUNDED', 'RFD%d' % bid, 'BK%d-REFUND' % bid, now, 'ORIGINAL'))
+        try:
+            c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
+                      (bid, b['status'], 'CANCELLED', 'manager', now))
+        except Exception:
+            pass
         c.commit()
         log_access(u['id'], 'booking', bid, 'cancel', '员工取消订单')
+        notify_waitlist(b['type_id'], b['check_in'], b['check_out'])
     c.close()
     handler.redirect('/console/bookings'); return ''
 
@@ -1541,9 +1754,9 @@ def page_receipt(handler, bid):
         timeline += '<li class="%s"><span>%s</span></li>' % (cls, names[st])
     trs = ''.join('<tr><td>%s</td><td>%s</td><td>%s</td></tr>'
                   % (escape(p['txn_id'] or '—'),
-                     {'ROOM': '房费', 'MEMBERSHIP': '会员费'}.get(p['kind'], '其他'),
+                     {'ROOM': '房费', 'MEMBERSHIP': '会员费', 'REFUND': '退款'}.get(p['kind'], '其他'),
                      fmt(p['amount'])) for p in pays)
-    body = ('<div class="wrap" style="max-width:820px;padding-top:28px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/my">我的行程</a> / <span>订单 #%d</span></div>'
             '<div class="panel receipt"><div class="receipt-head"><div><h1>入住凭证</h1>'
             '<p class="muted">湖畔度假村 · 订单 #%d</p></div><div class="receipt-code">%s</div></div>'
@@ -1564,11 +1777,23 @@ def page_waitlist_post(handler, form):
     u = cookie_user(handler)
     if not u or u['role'] != 'GUEST':
         handler.redirect('/login'); return ''
+    try:
+        tid = int(form['type'][0])
+        f, t = form['from'][0], form['to'][0]
+        date.fromisoformat(f); date.fromisoformat(t)
+    except (KeyError, ValueError):
+        handler.redirect('/my?err=waitlist'); return ''
+    # 候补只在真正满房时受理：还有房就直接去订，不要制造无意义的排队
+    rows, _nights = search_rooms(f, t, 1)
+    avail = next((x['avail'] for x in rows if x['tp']['id'] == tid), 0)
+    if avail > 0:
+        handler.redirect('/my?err=waitlist_free'); return ''
     c = db()
     try:
-        c.execute('INSERT OR IGNORE INTO waitlist(user_id,type_id,from_date,to_date,created_at) VALUES(?,?,?,?,?)',
-                  (u['id'], int(form['type'][0]), form['from'][0], form['to'][0],
-                   datetime.now().isoformat(timespec='seconds')))
+        c.execute('INSERT OR IGNORE INTO waitlist(user_id,type_id,from_date,to_date,created_at,state) '
+                  'VALUES(?,?,?,?,?,?)',
+                  (u['id'], tid, f, t,
+                   datetime.now().isoformat(timespec='seconds'), 'WAITING'))
         c.commit()
     finally:
         c.close()
@@ -1579,17 +1804,28 @@ def page_review_post(handler, bid, form):
     u = cookie_user(handler)
     if not u or u['role'] != 'GUEST':
         handler.redirect('/login'); return ''
-    score = max(1, min(5, int(form.get('score', ['5'])[0])))
+    try:
+        score = int(form.get('score', ['5'])[0])
+    except (KeyError, ValueError):
+        handler.redirect('/my?err=review'); return ''
+    if not (1 <= score <= 5):
+        handler.redirect('/my?err=review'); return ''
     text = (form.get('text', [''])[0] or '').strip()[:300]
     c = db()
-    b = c.execute('SELECT status FROM booking WHERE id=? AND user_id=?', (bid, u['id'])).fetchone()
-    if b and b['status'] == 'COMPLETED' and text:
+    try:
+        b = c.execute('SELECT status FROM booking WHERE id=? AND user_id=?', (bid, u['id'])).fetchone()
+        if not b or b['status'] != 'COMPLETED' or not text:
+            handler.redirect('/my?err=review'); return ''
+        already = c.execute('SELECT id FROM review WHERE booking_id=?', (bid,)).fetchone()
+        if already:
+            handler.redirect('/my?err=review_done'); return ''
         name = c.execute('SELECT name FROM users WHERE id=?', (u['id'],)).fetchone()['name']
         c.execute('INSERT INTO review(booking_id,user_id,score,text,created_at) VALUES(?,?,?,?,?)',
                   (bid, u['id'], score, '%s：%s' % (name, text), date.today().isoformat()))
         c.commit()
-    c.close()
-    handler.redirect('/my'); return ''
+    finally:
+        c.close()
+    handler.redirect('/my?ok=reviewed'); return ''
 
 
 def page_rooms_manage(handler, q, form=None):
@@ -1710,7 +1946,7 @@ FACILITIES = [
 def page_faq(handler, q):
     items = ''.join('<details class="faq-item"><summary>%s</summary><p>%s</p></details>' % (
         escape(a), escape(b)) for a, b in FAQ)
-    body = ('<div class="wrap" style="padding-top:28px;max-width:820px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>常见问题</span></div>'
             '<h1>常见问题</h1><p class="muted">还有疑问？拨打 400-000-0000，8:00–22:00 有人接听。</p>'
             '<div class="panel faq">' + items + '</div></div>')
@@ -1723,7 +1959,7 @@ def page_facilities(handler, q):
         li = ''.join('<li>%s</li>' % escape(i) for i in items)
         blocks += ('<div class="panel"><h2 style="margin-top:0">%s</h2>'
                    '<ul class="amenities">%s</ul></div>') % (escape(name), li)
-    body = ('<div class="wrap" style="padding-top:28px;max-width:900px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>设施与服务</span></div>'
             '<h1>设施与服务</h1><p class="muted">除洗衣熨烫、接送站等标注收费的项目外，住客免费使用；泳池与健身房凭房卡或报房号进入。</p>'
             + blocks + '</div>')
@@ -1731,7 +1967,7 @@ def page_facilities(handler, q):
 
 
 def page_location(handler, q):
-    body = ('<div class="wrap" style="padding-top:28px;max-width:900px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>位置与交通</span></div>'
             '<h1>位置与交通</h1>'
             '<div class="panel"><dl class="kv">'
@@ -1757,7 +1993,7 @@ def page_policy(handler, q):
         ('吸烟', '全馆禁烟，包括阳台；违者收取清洁费 300 元。'),
     ]
     trs = ''.join('<tr><th style="width:150px">%s</th><td>%s</td></tr>' % (escape(a), escape(b)) for a, b in rows)
-    body = ('<div class="wrap" style="padding-top:28px;max-width:820px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>入住与取消政策</span></div>'
             '<h1>入住与取消政策</h1>'
             '<div class="panel"><table class="table rules-table">' + trs + '</table></div></div>')
@@ -1774,7 +2010,7 @@ def page_privacy(handler, q):
     ]
     rows = ''.join('<div class="panel"><h2 style="margin-top:0">%s</h2><p>%s</p></div>' % (
         escape(a), escape(b)) for a, b in items)
-    body = ('<div class="wrap" style="padding-top:28px;max-width:820px">'
+    body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>隐私说明</span></div>'
             '<h1>隐私说明</h1><p class="muted">最后更新：2026 年 11 月</p>' + rows + '</div>')
     return guest_shell(handler, '隐私说明', body, '')
@@ -1811,20 +2047,21 @@ def page_register(handler, q, form=None):
                 handler.redirect('/')
                 return ''
     msg_html = alert('warn', msg) if msg else ''
-    body = ('<div class="wrap" style="max-width:460px;padding-top:48px">'
-            '<div class="panel"><h1 style="margin-top:0">注册</h1>'
-            '<p class="muted">注册后即可下单，已有账号请直接登录。</p>' + msg_html +
+    body = ('<div class="wrap auth">'
+            '<div class="auth-intro"><p class="kicker">湖畔度假村 · Holiday Resort</p>'
+            '<h1>注册账号，先订下房间。</h1>'
+            '<p class="muted">注册后即可下单；订单、凭证与取消都在「我的行程」里自助完成。</p>'
+            '<p class="muted small"><a href="/">← 返回首页</a></p></div>'
+            '<div class="auth-form"><h2>注册</h2>' + msg_html +
             '<form method="post" action="/register">'
             '<div class="field"><label for="r-name">姓名</label><input id="r-name" name="name" required></div>'
             '<div class="field"><label for="r-mail">邮箱</label><input id="r-mail" name="email" type="email" required></div>'
             '<div class="field"><label for="r-phone">手机（可选）</label><input id="r-phone" name="phone"></div>'
             '<div class="field"><label for="r-pwd">密码</label><input id="r-pwd" name="password" type="password" required>'
             '<p class="muted small">至少 8 位，含字母与数字</p></div>'
-            '<button class="btn btn-primary btn-block" style="margin-top:8px">注册并登录</button></form>'
-            '<p class="muted" style="margin-top:14px"><a href="/login">已有账号，去登录</a></p></div></div>')
-    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>注册</title>{CSS}</head><body>{body}</body></html>'''
+            '<button class="btn btn-primary btn-block">注册并登录</button></form>'
+            '<p class="muted small"><a href="/login">已有账号，去登录</a></p></div></div>')
+    return guest_shell(handler, '注册', body, '')
 
 
 def page_login(handler, q):
@@ -1834,18 +2071,24 @@ def page_login(handler, q):
                 '请先用员工账号登录。' if err == 'staff' else
                 '这个账号已停用，请联系管理员。' if err == 'disabled' else '')
     opts = ''.join(f'<option value="{e}">{e} · {v[2]}</option>' for e, v in ACCOUNTS.items())
-    body = f'''<div class="wrap" style="max-width:460px;padding-top:56px">
-  <p class="muted" style="margin:0 0 10px"><a href="/">← 返回首页</a></p>
-  <div class="panel"><h1 style="margin-top:0">登录</h1>
-  <p class="muted">演示账号密码统一为 <b>demo</b>，也可以<a href="/register">注册新账号</a>（数据库里存的是 scrypt 哈希，不是明文）</p>{msg}
-  <form method="post" action="/login">
-    <div class="field"><label>账号</label><select name="email">{opts}</select></div>
-    <div class="field" style="margin-top:12px"><label for="lg-pwd">密码</label>
-      <input id="lg-pwd" name="password" type="password" autocomplete="current-password" required></div>
-    <button class="btn btn-primary btn-block" style="margin-top:18px">登录</button></form></div></div>'''
-    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>登录</title>{CSS}</head>
-<body>{body}</body></html>'''
+    body = f'''<div class="wrap auth">
+  <div class="auth-intro">
+    <p class="kicker">湖畔度假村 · Holiday Resort</p>
+    <h1>回到湖畔，房间已经留好。</h1>
+    <p class="muted">演示账号密码统一为 <b>demo</b>；数据库里存的是 scrypt 哈希，不是明文。</p>
+    <p class="muted small"><a href="/">← 返回首页</a></p>
+  </div>
+  <div class="auth-form">
+    <h2>登录</h2>
+    {msg}
+    <form method="post" action="/login">
+      <div class="field"><label>账号</label><select name="email">{opts}</select></div>
+      <div class="field"><label for="lg-pwd">密码</label>
+        <input id="lg-pwd" name="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn btn-primary btn-block">登录</button></form>
+    <p class="muted small">还没有账号？<a href="/register">注册新账号</a></p>
+  </div></div>'''
+    return guest_shell(handler, '登录', body, '')
 
 
 def page_login_post(handler, form):
@@ -1936,9 +2179,28 @@ class App(http.server.BaseHTTPRequestHandler):
         if method == 'POST':
             n = int(self.headers.get('Content-Length', 0))
             form = parse_qs(self.rfile.read(n).decode('utf-8'), keep_blank_values=True)
+        # 会改状态的路径不接受 GET：避免一个链接或预取就把订单办了入住
+        mutating = ('/console/front_desk/checkin/', '/console/front_desk/checkout/',
+                    '/console/housekeeping/done/', '/console/bookings/cancel/',
+                    '/console/staff/toggle/', '/console/staff/reset/')
+        if method == 'GET' and path.startswith(mutating):
+            html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+                    '<title>方法不允许</title>' + CSS + '</head><body class="guest">'
+                    '<div class="wrap" style="padding-top:96px"><h1>这个操作需要提交表单</h1>'
+                    '<p class="muted">请回到控制台页面，用页面上的按钮完成操作。</p>'
+                    '<p><a class="btn btn-primary" href="/console/front_desk">返回工作台</a></p></div>'
+                    '</body></html>')
+            self.send_bytes(405, html.encode('utf-8')); return ''
         try:
             release_expired()
             html = self.route(method, path, q, form)
+        except (ValueError, TypeError) as e:
+            html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+                    '<title>参数不正确</title>' + CSS + '</head><body class="guest">'
+                    '<div class="wrap" style="padding-top:96px"><h1>参数不正确</h1>'
+                    '<p class="muted">链接里的日期、房号或房型无法识别，请从首页重新搜索。</p>'
+                    '<p><a class="btn btn-primary" href="/">回到首页</a></p></div></body></html>')
+            self.send_bytes(400, html.encode('utf-8')); return ''
         except Exception as e:
             page = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                     '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -2005,6 +2267,7 @@ class App(http.server.BaseHTTPRequestHandler):
         if path == '/console/housekeeping': return page_housekeeping(self, q)
         if path.startswith('/console/housekeeping/done/'): return page_hk_done(self, int(path.split('/')[4]))
         if path == '/console/bookings': return page_bookings(self, q)
+        if path == '/console/waitlist': return page_waitlist_staff(self)
         if path.startswith('/console/bookings/cancel/'): return page_cancel_staff(self, int(path.split('/')[4]))
         if path == '/console/rooms': return page_rooms_calendar(self, q)
         if path == '/console/rooms/manage':

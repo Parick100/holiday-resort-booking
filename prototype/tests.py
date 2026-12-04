@@ -119,7 +119,7 @@ def test_auth():
     res = lock.login('house@demo', 'demo')
     case(g, 'A6 连错 5 次锁定', 'err=locked' in (res[1] or ''), res[1] or '')
     # 解锁，避免影响后续用例
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     con.execute("UPDATE users SET failed_attempts=0, locked_until=NULL WHERE email='house@demo'")
     con.commit(); con.close()
 
@@ -137,7 +137,7 @@ def test_booking_flow():
     pay = g1.post('/pay/%s' % bid, {'method': 'ALIPAY'})
     case(g, 'B3 支付成功', '支付成功' in body(pay), '')
 
-    con = sqlite3.connect(TMPDB); con.row_factory = sqlite3.Row
+    con = sqlite3.connect(TMPDB, timeout=10); con.row_factory = sqlite3.Row
     row = con.execute('SELECT status, paid_at FROM booking WHERE id=?', (bid,)).fetchone()
     case(g, 'B4 订单状态为 CONFIRMED 且有付款时间', row['status'] == 'CONFIRMED' and row['paid_at'], str(row['status']))
     ev = con.execute('SELECT from_status,to_status FROM booking_event WHERE booking_id=? ORDER BY id', (bid,)).fetchall()
@@ -157,30 +157,30 @@ def test_payment_guards():
     b = c.post('/book', {'type': 2, 'from': D(10), 'to': D(12), 'rooms': 1})
     bid = (b[1] or '').rstrip('/').split('/')[-1]
     cash = c.post('/pay/%s' % bid, {'method': 'CASH'})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     n_pay = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (bid,)).fetchone()[0]
     st1 = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     con.close()
     case(g, 'C1 非法支付方式被拒且不产生支付', '请选择支付宝或微信支付' in body(cash) and n_pay == 0 and st1 == 'PENDING',
          '支付 %d 条 / 状态 %s' % (n_pay, st1))
 
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     con.execute('UPDATE booking SET amount=amount-100 WHERE id=?', (bid,))
     con.commit(); con.close()
     tamper = c.post('/pay/%s' % bid, {'method': 'ALIPAY'})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     n2 = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (bid,)).fetchone()[0]
     st2 = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     con.close()
     case(g, 'C2 金额被篡改时拒付且订单仍待支付', '订单金额已变动' in body(tamper) and n2 == 0 and st2 == 'PENDING',
          '支付 %d 条 / 状态 %s' % (n2, st2))
 
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     con.execute('UPDATE booking SET amount=amount+100 WHERE id=?', (bid,))
     con.commit(); con.close()
     first = c.post('/pay/%s' % bid, {'method': 'WECHAT'})
     second = c.post('/pay/%s' % bid, {'method': 'WECHAT'})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     n = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (bid,)).fetchone()[0]
     con.close()
     case(g, 'C3 重复支付只留一条支付记录', n == 1 and '支付成功' in body(first), '支付记录 %d 条' % n)
@@ -206,7 +206,7 @@ def test_permissions():
 
 def test_privacy():
     g = 'E 隐私'
-    con0 = sqlite3.connect(TMPDB)
+    con0 = sqlite3.connect(TMPDB, timeout=10)
     con0.execute("INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at) "
                  "VALUES(1,1,?,?,1,760,'CONFIRMED','2026-01-01T00:00:00')",
                  (time.strftime('%Y-%m-%d'), time.strftime('%Y-%m-%d', time.localtime(time.time() + 86400))))
@@ -216,11 +216,11 @@ def test_privacy():
     case(g, 'E1 客人手机号默认打码', '***' in page and '13812345678' not in page, '')
     no_reason = f.post('/reveal', {'bid': 1, 'reason': ''})
     case(g, 'E2 揭示不填理由被拒', '填写查看理由' in body(no_reason), '')
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     before = con.execute("SELECT COUNT(*) FROM access_log WHERE field='phone'").fetchone()[0]
     con.close()
     f.post('/reveal', {'bid': 1, 'reason': '客人电话确认到店时间'})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     after = con.execute("SELECT COUNT(*) FROM access_log WHERE field='phone'").fetchone()[0]
     con.close()
     case(g, 'E3 揭示写入访问日志', after == before + 1, '%d -> %d' % (before, after))
@@ -237,7 +237,7 @@ def test_privacy():
 
 def test_inventory():
     g = 'F 库存与并发'
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     total = con.execute("SELECT COUNT(*) FROM room_inventory WHERE date=? AND status='AVAILABLE'",
                         (D(5),)).fetchone()[0]
     con.close()
@@ -258,7 +258,7 @@ def test_inventory():
     success = [r for r in results if '/pay/' in r]
     case(g, 'F2 并发抢房只有一个成功', len(success) == 1, '成功 %d / 请求 %d' % (len(success), len(results)))
 
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     bid_ok = (success[0] if success else '').rstrip('/').split('/')[-1]
     n_items = con.execute("SELECT COUNT(*) FROM booking_item WHERE booking_id=?", (bid_ok,)).fetchone()[0] if bid_ok else 0
     con.close()
@@ -270,11 +270,11 @@ def test_expiry():
     c = Client(); c.login('guest@demo')
     b = c.post('/book', {'type': 3, 'from': D(30), 'to': D(32), 'rooms': 1})
     bid = (b[1] or '').rstrip('/').split('/')[-1]
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     con.execute("UPDATE booking SET expires_at='2020-01-01T00:00:00' WHERE id=?", (bid,))
     con.commit(); con.close()
     c.get('/')  # 任意请求触发清理
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     st = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     free = con.execute("SELECT COUNT(*) FROM room_inventory WHERE date>=? AND date<? "
                        "AND status='AVAILABLE'", (D(30), D(32))).fetchone()[0]
@@ -313,19 +313,19 @@ def test_staff_ops():
     case(g, 'I2 新增房间出现在房态日历', '501' in body(mgr.get('/console/rooms')), '')
 
     # I3 停售让房间退出可订
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     rid = con.execute("SELECT id FROM room WHERE room_no='501'").fetchone()[0]
     con.close()
     mgr.post('/console/rooms/manage', {'act': 'ooo', 'room_id': rid,
                                        'from': D(7), 'to': D(9), 'reason': '维修'})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     ooo = con.execute("SELECT COUNT(*) FROM room_inventory WHERE room_id=? AND status='OUT_OF_SERVICE'", (rid,)).fetchone()[0]
     con.close()
     case(g, 'I3 停售后库存标记为停售', ooo >= 3, '停售 %d 晚' % ooo)
     mgr.post('/console/rooms/manage', {'act': 'release', 'room_id': rid})
 
     # I4 有占用的日期不能停售
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     busy = con.execute("SELECT room_id, date FROM room_inventory WHERE status IN ('BOOKED','OCCUPIED') LIMIT 1").fetchone()
     con.close()
     if busy:
@@ -336,7 +336,7 @@ def test_staff_ops():
         case(g, 'I4 有占用的日期拒绝停售', False, '没有占用数据')
 
     # I5/I6 办理入住与退房
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     today = time.strftime('%Y-%m-%d')
     tom = time.strftime('%Y-%m-%d', time.localtime(time.time() + 86400))
     bid = con.execute("INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at) "
@@ -348,18 +348,18 @@ def test_staff_ops():
     con.commit(); con.close()
     front = Client(); front.login('front@demo')
     front.post('/console/front_desk/checkin/%d' % bid, {})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     st = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     con.close()
     case(g, 'I5 办理入住后状态为 CHECKED_IN', st == 'CHECKED_IN', st)
     front.post('/console/front_desk/checkout/%d' % bid, {})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     st2 = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     con.close()
     case(g, 'I6 办理退房后状态为 COMPLETED', st2 == 'COMPLETED', st2)
 
     # I7 经理取消订单释放库存
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     b2 = con.execute("INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at) "
                      "VALUES(1,1,?,?,1,760,'CONFIRMED','2026-01-01')", (D(34), D(36))).lastrowid
     i2 = con.execute("SELECT id FROM room_inventory WHERE room_id=2 AND date=?", (D(34),)).fetchone()
@@ -368,7 +368,7 @@ def test_staff_ops():
         con.execute("INSERT INTO booking_item(booking_id,inventory_id) VALUES(?,?)", (b2, i2[0]))
     con.commit(); con.close()
     mgr.post('/console/bookings/cancel/%d' % b2, {})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     st3 = con.execute('SELECT status FROM booking WHERE id=?', (b2,)).fetchone()[0]
     free = con.execute("SELECT status FROM room_inventory WHERE id=?", (i2[0],)).fetchone()[0] if i2 else 'NA'
     con.close()
@@ -376,28 +376,259 @@ def test_staff_ops():
 
     # I8 开通会员后自动 9 折
     r_mem = guest.post('/member', {})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     ismem = con.execute("SELECT is_member FROM users WHERE email='guest@demo'").fetchone()[0]
     con.close()
     b = guest.post('/book', {'type': 1, 'from': D(40), 'to': D(42), 'rooms': 1})
     bid2 = (b[1] or '').rstrip('/').split('/')[-1]
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     amt = con.execute('SELECT amount FROM booking WHERE id=?', (bid2,)).fetchone()[0]
     con.close()
     case(g, 'I8 会员价自动 9 折', amt == int(round(380 * 2 * 0.9)),
          '金额 %s / is_member=%s / resp=%s %s' % (amt, ismem, r_mem[0], body(r_mem)[:160]))
 
-    # I9 候补登记
+    # I9 候补登记（先把家庭套房那两晚占满，候补只在真正满房时受理）
+    con = sqlite3.connect(TMPDB, timeout=10)
+    suite_rooms = [r[0] for r in con.execute("SELECT id FROM room WHERE type_id=3")]
+    for rid in suite_rooms:
+        for d_ in (D(33), D(34)):
+            con.execute("UPDATE room_inventory SET status='BOOKED' WHERE room_id=? AND date=?", (rid, d_))
+    con.commit(); con.close()
     guest.post('/waitlist', {'type': 3, 'from': D(33), 'to': D(34)})
-    con = sqlite3.connect(TMPDB)
+    con = sqlite3.connect(TMPDB, timeout=10)
     n = con.execute('SELECT COUNT(*) FROM waitlist').fetchone()[0]
     con.close()
-    case(g, 'I9 候补登记写入数据库', n >= 1, '%d 条' % n)
+    case(g, 'I9 满房时受理候补登记', n == 1, '%d 条' % n)
+    guest.post('/waitlist', {'type': 3, 'from': D(33), 'to': D(34)})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    n2 = con.execute('SELECT COUNT(*) FROM waitlist').fetchone()[0]
+    con.close()
+    case(g, 'I10 重复候补只保留一条', n2 == 1, '%d 条' % n2)
+
+
+def test_release_and_guards():
+    """J 组：退款、评价、会话、边界与审计。"""
+    g = 'J 退款与边界'
+    guest = Client()
+    guest.login('guest@demo')
+
+    # J1/J2 已付款订单取消：负数退款 + 取消事件，账目相加为 0
+    guest.post('/book', {'type': 1, 'from': D(80), 'to': D(82), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    bid = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    amt = con.execute('SELECT amount FROM booking WHERE id=?', (bid,)).fetchone()[0]
+    con.close()
+    guest.post('/pay/%d' % bid, {'method': 'ALIPAY'})
+    guest.post('/cancel/%d' % bid, {})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    pays = con.execute('SELECT kind,amount,status FROM payment WHERE booking_id=?', (bid,)).fetchall()
+    ev = con.execute('SELECT from_status,to_status FROM booking_event WHERE booking_id=? '
+                     'ORDER BY id DESC LIMIT 1', (bid,)).fetchone()
+    con.close()
+    refund = [p for p in pays if p[0] == 'REFUND']
+    case(g, 'J1 取消生成退款记录', len(refund) == 1 and refund[0][1] == -amt and refund[0][2] == 'REFUNDED',
+         '%s' % (pays,))
+    case(g, 'J2 退款后账目相加为 0', sum(p[1] for p in pays) == 0, '%s' % (pays,))
+    case(g, 'J3 取消写入状态事件', ev == ('CONFIRMED', 'CANCELLED'), '%s' % (ev,))
+
+    # J4/J5/J6 评价：仅已完成、仅一次、分数校验
+    guest.post('/book', {'type': 1, 'from': D(84), 'to': D(85), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    bid2 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    guest.post('/pay/%d' % bid2, {'method': 'ALIPAY'})
+    guest.post('/review/%d' % bid2, {'score': 4, 'text': '还没退房就评价'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    early = con.execute('SELECT COUNT(*) FROM review WHERE booking_id=?', (bid2,)).fetchone()[0]
+    con.execute("UPDATE booking SET status='COMPLETED' WHERE id=?", (bid2,))
+    con.commit(); con.close()
+    case(g, 'J4 未完成订单不能评价', early == 0, '%d 条' % early)
+    guest.post('/review/%d' % bid2, {'score': 4, 'text': '阳台看湖，早餐新鲜'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    row = con.execute('SELECT score,text,visible FROM review WHERE booking_id=?', (bid2,)).fetchone()
+    con.close()
+    case(g, 'J5 评价写入并可展示', row is not None and row[0] == 4 and row[2] == 1, '%s' % (row,))
+    guest.post('/review/%d' % bid2, {'score': 1, 'text': '再评一次'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    again = con.execute('SELECT COUNT(*) FROM review WHERE booking_id=?', (bid2,)).fetchone()[0]
+    con.close()
+    case(g, 'J6 同一订单只能评价一次', again == 1, '%d 条' % again)
+
+    # J7 会话闲置超时
+    c2 = Client()
+    c2.login('guest@demo')
+    sid = None
+    for ck in c2.jar:
+        if ck.name == 'sid':
+            sid = ck.value
+    exp = False
+    if sid and sid in A.SESSIONS:
+        uid0 = A.SESSIONS[sid][0]
+        A.SESSIONS[sid] = (uid0, time.time() - A.SESSION_TTL - 5)
+        code, loc, _ = c2.get('/my')
+        exp = code == 302 and '/login' in (loc or '') and sid not in A.SESSIONS
+    case(g, 'J7 会话闲置 30 分钟后失效', exp, 'sid=%s' % bool(sid))
+
+    # J8 房间数边界 1–5
+    con = sqlite3.connect(TMPDB, timeout=10)
+    before = con.execute('SELECT COUNT(*) FROM booking').fetchone()[0]
+    con.close()
+    for bad in (0, 6, -1):
+        guest.post('/book', {'type': 1, 'from': D(86), 'to': D(88), 'rooms': bad})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    after = con.execute('SELECT COUNT(*) FROM booking').fetchone()[0]
+    con.close()
+    case(g, 'J8 房间数越界不建单', after == before, '新增 %d 单' % (after - before))
+
+    # J9 房晚释放后候补置为已通知
+    guest.post('/book', {'type': 1, 'from': D(70), 'to': D(71), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    holder = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    span = [r[0] for r in con.execute("SELECT id FROM room WHERE type_id=1")]
+    for rid in span:
+        con.execute("UPDATE room_inventory SET status='BOOKED' WHERE room_id=? AND date=?", (rid, D(70)))
+    con.commit(); con.close()
+    guest.post('/waitlist', {'type': 1, 'from': D(70), 'to': D(71)})
+    guest.post('/cancel/%d' % holder, {})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    st = con.execute("SELECT state,notified,notified_at FROM waitlist WHERE type_id=1 AND from_date=?",
+                     (D(70),)).fetchone()
+    con.close()
+    case(g, 'J9 释放房晚后候补被标记已通知',
+         bool(st) and st[0] == 'NOTIFIED' and st[1] == 1 and st[2], '%s' % (st,))
+
+    # J10 审计日志只允许追加
+    blocked = False
+    con = sqlite3.connect(TMPDB, timeout=10)
+    try:
+        con.execute("UPDATE access_log SET purpose='篡改'")
+        con.commit()
+    except sqlite3.DatabaseError:
+        blocked = True
+    finally:
+        con.close()
+    case(g, 'J10 审计日志不可修改', blocked, '')
+
+    # J11 停用账号立即失去访问
+    fm = Client()
+    fm.login('front@demo')
+    con = sqlite3.connect(TMPDB, timeout=10)
+    con.execute("UPDATE users SET status='DISABLED' WHERE email='front@demo'")
+    con.commit(); con.close()
+    code, loc, _ = fm.get('/console/bookings')
+    con = sqlite3.connect(TMPDB, timeout=10)
+    con.execute("UPDATE users SET status='ACTIVE' WHERE email='front@demo'")
+    con.commit(); con.close()
+    case(g, 'J11 停用账号立即失去会话', code == 302 and '/login' in (loc or ''), '%s %s' % (code, loc))
+
+    # J12 到店提醒在入住前 24 小时
+    guest.post('/book', {'type': 1, 'from': D(62), 'to': D(64), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    bid3 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    guest.post('/pay/%d' % bid3, {'method': 'ALIPAY'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    send_at = con.execute('SELECT send_at FROM reminder_job WHERE booking_id=?', (bid3,)).fetchone()
+    con.close()
+    delta_h = None
+    if send_at:
+        from datetime import datetime as _dt
+        checkin = _dt.fromisoformat(D(62)).replace(hour=14, minute=0)
+        delta_h = (checkin - _dt.fromisoformat(send_at[0])).total_seconds() / 3600.0
+    case(g, 'J12 提醒在入住前 24 小时', delta_h is not None and 23.9 <= delta_h <= 24.1,
+         '%.2f 小时' % delta_h if delta_h is not None else '无提醒')
+
+    # J13 退出登录后会话失效
+    c3 = Client()
+    c3.login('guest@demo')
+    c3.post('/logout', {})
+    code, loc, _ = c3.get('/my')
+    case(g, 'J13 退出登录后会话失效', code == 302 and '/login' in (loc or ''), '%s %s' % (code, loc))
+
+    # J14 重复房号被拒
+    mg = Client(); mg.login('manager@demo')
+    con = sqlite3.connect(TMPDB, timeout=10)
+    nbefore = con.execute('SELECT COUNT(*) FROM room').fetchone()[0]
+    con.close()
+    res = mg.post('/console/rooms/manage', {'act': 'add', 'room_no': '101', 'type': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    nafter = con.execute('SELECT COUNT(*) FROM room').fetchone()[0]
+    con.close()
+    case(g, 'J14 重复房号被拒', nafter == nbefore and '已存在' in body(res), '%d -> %d' % (nbefore, nafter))
+
+    # J15 会员费单独记一条支付
+    g5 = Client(); g5.login('guest@demo')
+    g5.post('/member', {})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    mem = con.execute("SELECT COUNT(*) FROM payment WHERE kind='MEMBERSHIP' AND amount=200").fetchone()[0]
+    con.close()
+    case(g, 'J15 会员费单独记账', mem >= 1, '%d 条' % mem)
+
+    # J16 支付方式大小写不敏感
+    g6 = Client(); g6.login('guest@demo')
+    g6.post('/book', {'type': 2, 'from': D(65), 'to': D(66), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    bid4 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    g6.post('/pay/%d' % bid4, {'method': 'alipay'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    paid = con.execute("SELECT COUNT(*) FROM payment WHERE booking_id=? AND kind='ROOM'", (bid4,)).fetchone()[0]
+    con.close()
+    case(g, 'J16 支付方式大小写不敏感', paid == 1, '%d 条' % paid)
+
+    # J17 提醒连续失败三次后告警
+    os.environ['REMINDER_FAIL'] = '1'
+    con = sqlite3.connect(TMPDB, timeout=10)
+    con.execute("UPDATE reminder_job SET send_at=?, state='QUEUED', retries=0", (D(-1),))
+    con.commit(); con.close()
+    for _ in range(3):
+        A.run_reminders()
+    con = sqlite3.connect(TMPDB, timeout=10)
+    failed = con.execute("SELECT COUNT(*) FROM reminder_job WHERE state='FAILED' AND retries>=3").fetchone()[0]
+    alert = con.execute("SELECT COUNT(*) FROM access_log WHERE field='reminder_alert'").fetchone()[0]
+    con.close()
+    os.environ.pop('REMINDER_FAIL', None)
+    case(g, 'J17 提醒三次失败后告警', failed >= 1 and alert >= 1, 'failed=%d alert=%d' % (failed, alert))
+
+    # J18 我的行程按入住日期升序
+    g7 = Client(); g7.login('guest@demo')
+    g7.post('/book', {'type': 1, 'from': D(78), 'to': D(80), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    far = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    g7.post('/book', {'type': 1, 'from': D(72), 'to': D(74), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    near = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    html = body(g7.get('/my'))
+    case(g, 'J18 我的行程按入住日期排序',
+         ('订单 #%d' % near) in html and ('订单 #%d' % far) in html
+         and html.index('订单 #%d' % near) < html.index('订单 #%d' % far),
+         'near=%d far=%d' % (near, far))
+
+    # J19 入住写入状态事件
+    g8 = Client(); g8.login('guest@demo')
+    g8.post('/book', {'type': 1, 'from': D(0), 'to': D(1), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    bid5 = con.execute('SELECT id FROM booking ORDER BY id DESC LIMIT 1').fetchone()[0]
+    con.close()
+    g8.post('/pay/%d' % bid5, {'method': 'ALIPAY'})
+    fd = Client(); fd.login('front@demo')
+    fd.post('/console/front_desk/checkin/%d' % bid5, {})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    ev = con.execute('SELECT from_status,to_status FROM booking_event WHERE booking_id=? '
+                     'ORDER BY id DESC LIMIT 1', (bid5,)).fetchone()
+    st = con.execute('SELECT status FROM booking WHERE id=?', (bid5,)).fetchone()[0]
+    con.close()
+    case(g, 'J19 入住写入状态事件', st == 'CHECKED_IN' and ev == ('CONFIRMED', 'CHECKED_IN'), '%s %s' % (st, ev))
+
+
 def main():
     verbose = '--verbose' in sys.argv
     start_server()
     for fn in (test_auth, test_booking_flow, test_payment_guards, test_permissions,
-               test_privacy, test_inventory, test_expiry, test_ui_blocks, test_staff_ops):
+               test_privacy, test_inventory, test_expiry, test_ui_blocks, test_staff_ops,
+               test_release_and_guards):
         try:
             fn()
         except Exception as e:
