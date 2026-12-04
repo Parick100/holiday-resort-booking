@@ -83,3 +83,140 @@
     }, true);
   });})();
 
+
+/* ---------------- 动效模块（UI_MOTION_CHECKLIST） ---------------- */
+(function () {
+  'use strict';
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+
+  /* M2 滚动进入视口：淡入 + 上移 12px，只播一次 */
+  document.documentElement.classList.add('has-reveal');
+  var targets = document.querySelectorAll(
+    '.section-head, .listing-card, .review, .feature-card, .panel, .page-head, ' +
+    '.faq-item, .member-card, .book-box, .receipt, .facts-strip > div, ' +
+    '.cal-day, .gallery, .detail-grid, .table-wrap'
+  );
+  Array.prototype.forEach.call(targets, function (el, i) {
+    el.setAttribute('data-reveal', '');
+    if (el.classList.contains('listing-card') || el.classList.contains('faq-item')) {
+      el.style.setProperty('--d', Math.min(i % 6, 5) * 60 + 'ms');
+    }
+  });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) {
+          e.target.classList.add('is-in');
+          io.unobserve(e.target);
+        }
+      });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.06 });
+    Array.prototype.forEach.call(targets, function (el) { io.observe(el); });
+  } else {
+    Array.prototype.forEach.call(targets, function (el) { el.classList.add('is-in'); });
+  }
+
+  /* M3 图片加载完成后淡入 */
+  Array.prototype.forEach.call(document.querySelectorAll('main img'), function (img) {
+    if (/\.svg$/i.test(img.getAttribute('src') || '')) return;
+    img.classList.add('img-fade');
+    var done = function () { img.classList.add('is-loaded'); };
+    if (img.complete && img.naturalWidth) { done(); }
+    else { img.addEventListener('load', done, { once: true });
+           img.addEventListener('error', done, { once: true }); }
+  });
+
+  /* M4 房型画册：缩略图切换时主图交叉淡化，并支持键盘 */
+  var main = document.querySelector('.gallery-main');
+  var mainImg = main ? main.querySelector('img') : null;
+  var thumbs = document.querySelectorAll('.gallery-thumbs img');
+  Array.prototype.forEach.call(thumbs, function (t, i) {
+    t.setAttribute('tabindex', '0');
+    t.setAttribute('role', 'button');
+    t.setAttribute('aria-label', '查看第 ' + (i + 1) + ' 张图片');
+    function swap() {
+      if (!mainImg) return;
+      var full = t.getAttribute('data-full') || t.src;
+      if (full === mainImg.src) return;
+      main.classList.add('is-swapping');
+      setTimeout(function () {
+        mainImg.src = full;
+        main.classList.remove('is-swapping');
+      }, 180);
+      Array.prototype.forEach.call(thumbs, function (x) { x.classList.remove('active'); });
+      t.classList.add('active');
+    }
+    t.addEventListener('click', swap);
+    t.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); swap(); }
+    });
+  });
+
+  /* M1 首屏轮换：3 张图，8 秒一张，标签页隐藏时暂停 */
+  var slides = document.querySelector('.hero-slides');
+  if (slides && main !== null) {
+    var urls = (slides.getAttribute('data-hero-images') || '').split('|').filter(Boolean);
+    if (urls.length) {
+      var layers = urls.map(function (u) {
+        var s = document.createElement('span');
+        s.style.backgroundImage = "url('" + u + "')";
+        slides.appendChild(s);
+        return s;
+      });
+      var at = 0, timer = null;
+      var tick = function () {
+        layers.forEach(function (l, i) { l.classList.toggle('on', i === at); });
+        at = (at + 1) % layers.length;
+      };
+      tick();
+      var start = function () {
+        if (timer) return;
+        timer = setInterval(function () {
+          if (!document.hidden) tick();
+        }, 8000);
+      };
+      var stop = function () { clearInterval(timer); timer = null; };
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) { stop(); } else { start(); }
+      });
+      start();
+    }
+  }
+
+  /* M5 顶栏：滚动后底部细线加深（不加阴影） */
+  var header = document.querySelector('.site-header');
+  if (header) {
+    var ticking = false;
+    var onScroll = function () {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(function () {
+        header.classList.toggle('is-scrolled', window.scrollY > 8);
+        ticking = false;
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  }
+
+  /* M7 控制台统计数字：600ms 内数到目标值 */
+  Array.prototype.forEach.call(document.querySelectorAll('.stat .n'), function (el) {
+    var raw = (el.textContent || '').trim();
+    var m = raw.match(/^([^\d-]*)(-?\d[\d,]*)(.*)$/);
+    if (!m) return;
+    var target = parseInt(m[2].replace(/,/g, ''), 10);
+    if (!isFinite(target) || Math.abs(target) > 9999999) return;
+    var prefix = m[1] || '', suffix = m[3] || '';
+    var t0 = null, dur = 600;
+    var step = function (ts) {
+      if (t0 === null) t0 = ts;
+      var p = Math.min(1, (ts - t0) / dur);
+      var eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = prefix + Math.round(target * eased).toLocaleString('en-US') + suffix;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    el.textContent = prefix + '0' + suffix;
+    requestAnimationFrame(step);
+  });
+})();

@@ -722,7 +722,12 @@ def page_home(handler, q):
     faq3 = ''.join('<details class="faq-item"><summary>%s</summary><p>%s</p></details>' % (
         escape(a), escape(b)) for a, b in FAQ[:3])
 
-    body = f'''<section class="hero hero-photo" style="background-image:url('{photo('hero', '/static/img/hero.svg')}')">
+    hero_pics = [photo('hero', '/static/img/hero.svg'),
+                 photo('room-2', '/static/img/room-deluxe.svg'),
+                 photo('exp-pool', '/static/img/exp-pool.svg')]
+    hero_attr = '|'.join(hero_pics[1:])
+    body = f'''<section class="hero hero-photo" style="background-image:url('{hero_pics[0]}')">
+  <div class="hero-slides" data-hero-images="{hero_attr}" aria-hidden="true"></div>
   <div class="wrap hero-inner"><h1>在湖畔，住进一个周末</h1>
   <p class="hero-sub">含双早 · 入住日前免费取消 · 下单锁房 10 分钟</p></div></section>
 <div class="wrap">{tip_html}
