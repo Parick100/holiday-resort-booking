@@ -290,7 +290,7 @@ def test_ui_blocks():
     case(g, 'H1 首页含搜索卡与房型图', 'search-card' in home and '/static/img/' in home, '')
     case(g, 'H2 首页含评价区', 'review-grid' in home, '')
     room = body(c.get('/room/1'))
-    case(g, 'H3 房型页含 30 天日历', room.count('cal-day') == 30, '格子 %d' % room.count('cal-day'))
+    case(g, 'H3 房型页含 4 周日历', room.count('cal-day') == 28, '格子 %d' % room.count('cal-day'))
     case(g, 'H4 房型页含预订框与设施', 'book-box' in room and 'amenities' in room, '')
     search = body(c.get('/search?from=%s&to=%s&rooms=1' % (D(24), D(26))))
     case(g, 'H5 搜索页含排序与人数筛选', 'sort-select' in search and 'chips' in search, '')
