@@ -813,6 +813,7 @@ def page_room(handler, tid):
     main_pic = photo('room-%d' % tid, tp['photo'])
     hero_pic = photo('hero', '/static/img/hero.svg')
     bf_pic = photo('exp-breakfast', '/static/img/exp-breakfast.svg')
+    pool_pic = photo('exp-pool', '/static/img/exp-pool.svg')
     others = ''
     for i, (n, cap, rate, desc, svg) in enumerate(ROOM_TYPES, 1):
         if i == tid: continue
@@ -834,7 +835,7 @@ def page_room(handler, tid):
     <img src="{main_pic}" data-full="{main_pic}" alt="房间">
     <img src="{hero_pic}" data-full="{hero_pic}" alt="湖景">
     <img src="{bf_pic}" data-full="{bf_pic}" alt="早餐">
-    <img src="/static/img/exp-pool.svg" data-full="/static/img/exp-pool.svg" alt="泳池">
+    <img src="{pool_pic}" data-full="{pool_pic}" alt="泳池">
   </div>
   <div class="detail-grid">
     <div>
