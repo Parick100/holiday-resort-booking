@@ -1067,7 +1067,7 @@ def page_pay(handler, bid):
                   STATUS_CN.get(b['status'], b['status']), b['id'])
 
     body = f'''<div class="wrap pay-wrap" style="padding-top:28px">
-  <ol class="steps"><li class="done">选房</li><li class="done">确认</li><li class="now">支付</li><li>完成</li></ol>
+  <ol class="steps"><li class="done">选房</li><li class="done">确认</li><li class="{'now' if b['status']=='PENDING' else 'done'}">支付</li><li class="{'now' if b['status']!='PENDING' else ''}">完成</li></ol>
 <div class="page-head bare"><h1>确认并支付</h1><span class="muted">订单号 #{b["id"]}</span></div>
   {notice}
   <div class="panel"><dl class="kv">

@@ -1858,3 +1858,7 @@ body.has-sticky { padding-bottom: 84px; }
   .error-page h1{font-size:32px}
   .steps li{font-size:10px;letter-spacing:.1em}
 }
+
+.steps li::before{content:none}
+.steps{counter-reset:none}
+
