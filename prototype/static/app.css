@@ -1784,3 +1784,19 @@ body.has-sticky { padding-bottom: 84px; }
   .hero-slides{display:none}
   img.img-fade{opacity:1}
 }
+
+/* ---------- UI 第二轮（见 _design/UI_ROUND2_CHECKLIST.md） ---------- */
+.listing-grid.two-up{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pay-wrap{max-width:calc(64ch + 2 * var(--gutter, 24px))}
+.page-head.bare{border-bottom:0;padding-bottom:0}
+.empty-cell{color:var(--ink-3);padding:32px 0;text-align:center}
+.cal-day:focus-visible,.listing-card:focus-visible,.gallery-thumbs img:focus-visible,
+.chip:focus-visible,.side-link:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.panel-actions{text-align:right}
+@media (max-width:640px){
+  .listing-grid.two-up{grid-template-columns:minmax(0,1fr)}
+  .gallery-thumbs{display:flex;gap:6px}
+  .gallery-thumbs img{flex:1 1 0;min-width:0;width:auto;height:64px;object-fit:cover}
+  .panel-actions{text-align:left;margin-top:10px}
+  .pay-wrap{max-width:none}
+}

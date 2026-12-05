@@ -218,6 +218,15 @@ LOCK_MINUTES = 15
 
 
 # ------------------------------------------------------------------ utils
+def cn_date(iso):
+    """界面上的日期统一写 12月20日；ISO 只留在 input 和数据库里。"""
+    try:
+        d = date.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return str(iso or '')
+    return '%d月%d日' % (d.month, d.day)
+
+
 def fmt(n):
     return f'¥{int(n):,}'
 
@@ -684,7 +693,7 @@ def page_home(handler, q):
                   '<div class="listing-body"><div class="listing-title">%s %s</div>'
                   '<div class="listing-meta">%s · 可住 %d 人</div>'
                   '<div class="listing-foot"><span class="price">%s <small>/ 晚</small></span>'
-                  '<span class="badge badge-ok">含双早 · 免费取消</span></div></div></a>') % (
+                  '</div></div></a>') % (
                   i, pic, escape(r['name']), escape(r['name']), stock,
                   escape(r['description']), r['capacity'], fmt(r['nightly_rate']))
 
@@ -896,7 +905,7 @@ def page_room(handler, tid):
     <input type="hidden" name="to" value="{tomorrow}"><input type="hidden" name="rooms" value="1">
     <button class="btn btn-primary">查看价格</button></form></div></div>
   <div class="section"><div class="section-head"><h2>其他房型</h2></div>
-  <div class="listing-grid">{others}</div></div>
+  <div class="listing-grid two-up">{others}</div></div>
 </div>'''
     return guest_shell(handler, tp['name'], body, 'home')
 
@@ -937,7 +946,7 @@ def page_search(handler, q):
         cards += f'''<div class="listing-card" data-price="{price}" data-cap="{tp["capacity"]}"><a href="/room/{tp["id"]}"><div class="listing-photo">
   <img src="{photo('room-%d' % tp['id'], tp['photo'] or '/static/img/room-standard.svg')}"
       alt="{escape(tp['name'])}" width="1200" height="800" loading="lazy"></div></a>
-  <div class="listing-body"><div class="listing-title">{escape(tp["name"])} {badge}</div>
+  <div class="listing-body"><div class="listing-title"><a href="/room/{tp["id"]}">{escape(tp["name"])}</a> {badge}</div>
     <div class="listing-meta">{escape(tp["description"])}</div>
     <div class="listing-meta">剩 {r["avail"]} 间 · {nights} 晚 × {want} 间</div>
     <div class="listing-foot"><span class="price">{fmt(price)} <small>总价</small></span>{action}</div></div></div>'''
@@ -958,7 +967,7 @@ def page_search(handler, q):
              '<a class="btn btn-ghost" href="/" style="margin-top:16px">重新搜索</a></div>')
     body = f'''<div class="wrap" style="padding-top:28px">
   <div class="page-head"><div><h1>可订房型</h1>
-    <p class="muted">{f} → {t} · {nights} 晚 · {want} 间 · 共 {shown} 种房型</p></div>
+    <p class="muted">{cn_date(f)} → {cn_date(t)} · {nights} 晚 · {want} 间 · 共 {shown} 种房型</p></div>
     <div class="row"><label class="sort-label">排序
       <select id="sort-select"><option value="default">默认</option>
       <option value="price-asc">价格从低到高</option>
@@ -1023,7 +1032,7 @@ def page_pay(handler, bid):
             <label class="pay-method"><input type="radio" name="method" value="ALIPAY" checked>
               <span><b>支付宝</b><small>推荐</small></span></label>
             <label class="pay-method"><input type="radio" name="method" value="WECHAT">
-              <span><b>微信支付</b><small>推荐</small></span></label>
+              <span><b>微信支付</b><small>同样支持</small></span></label>
           </div>
           <button class="btn btn-primary btn-block" style="margin-top:16px">确认支付 {fmt(b["amount"])}</button>
           <p class="muted small" style="margin-top:10px">请在 {left} 分钟内完成支付，超时订单将自动取消，房间重新开放预订。</p>
@@ -1037,12 +1046,12 @@ def page_pay(handler, bid):
                   'ok' if b['status'] in ('CONFIRMED', 'CHECKED_IN', 'COMPLETED') else 'warn',
                   STATUS_CN.get(b['status'], b['status']), b['id'])
 
-    body = f'''<div class="wrap" style="padding-top:28px;max-width:760px">
-  <div class="page-head"><h1>确认并支付</h1><span class="muted">订单号 #{b["id"]}</span></div>
+    body = f'''<div class="wrap pay-wrap" style="padding-top:28px">
+  <div class="page-head bare"><h1>确认并支付</h1><span class="muted">订单号 #{b["id"]}</span></div>
   {notice}
   <div class="panel"><dl class="kv">
     <dt>房型</dt><dd>{escape(tp["name"]) if tp else "房型信息待补充"}</dd>
-    <dt>入住 / 离店</dt><dd>{b["check_in"]} → {b["check_out"]}</dd>
+    <dt>入住 / 离店</dt><dd>{cn_date(b["check_in"])} → {cn_date(b["check_out"])}</dd>
     <dt>房间</dt><dd>{b["rooms"]} 间</dd>
     <dt>状态</dt><dd>{pill(b["status"])}</dd></dl>
     {lines}
@@ -1092,8 +1101,8 @@ def page_my(handler, q=None):
         items += f'''<div class="panel" style="margin-bottom:14px">
   <div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap">
     <div><b>订单 #{b["id"]}</b> {pill(b["status"])}
-      <div class="muted">{escape(b["type_name"] or "房型待确认")} · {b["check_in"]} → {b["check_out"]} · {b["rooms"]} 间</div></div>
-    <div style="text-align:right"><div class="price">{fmt(b["amount"])}</div>
+      <div class="muted">{escape(b["type_name"] or "房型待确认")} · {cn_date(b["check_in"])} → {cn_date(b["check_out"])} · {b["rooms"]} 间</div></div>
+    <div class="panel-actions"><div class="price">{fmt(b["amount"])}</div>
       <div style="display:flex;gap:8px;margin-top:8px">{act}</div></div></div></div>'''
     def qv(name):
         v = q.get(name)
@@ -1256,7 +1265,8 @@ def page_member(handler, q=None):
     dup = ('<div class="alert alert-ok">你已经是会员，本次未重复扣费。</div>'
            if q.get('already') else '')
     body = ('<div class="wrap" style="padding-top:28px">'
-            '<div class="crumb"><a href="/">首页</a> / <span>会员</span></div>' + dup + inner + '</div>')
+            '<div class="crumb"><a href="/">首页</a> / <span>会员</span></div>'
+            '<div class="page-head"><h1>会员权益</h1></div>' + dup + inner + '</div>')
     return guest_shell(handler, '会员', body, 'member')
 
 
@@ -1289,7 +1299,7 @@ def page_frontdesk(handler, q):
     rows = arr if tab != 'dep' else dep
     action = '/console/front_desk/checkin' if tab != 'dep' else '/console/front_desk/checkout'
     label = '办理入住' if tab != 'dep' else '办理退房'
-    trs = ''.join(f'''<tr><td>#{b["id"]}</td><td>{escape(b["name"])}</td><td>{b["check_in"]} → {b["check_out"]}</td>
+    trs = ''.join(f'''<tr><td>#{b["id"]}</td><td>{escape(b["name"])}</td><td>{cn_date(b["check_in"])} → {cn_date(b["check_out"])}</td>
       <td>{b["rooms"]}</td><td>{fmt(b["amount"])}</td>
       <td><form method="post" action="{action}/{b["id"]}" style="margin:0">
       <button class="btn btn-ghost btn-sm">{label}</button></form></td></tr>''' for b in rows)
@@ -1302,7 +1312,7 @@ def page_frontdesk(handler, q):
   <a class="tab {"active" if tab!="dep" else ""}" href="/console/front_desk">今日到店</a>
   <a class="tab {"active" if tab=="dep" else ""}" href="/console/front_desk?tab=dep">今日退房</a></div>
 <div class="table-wrap"><table class="table"><thead><tr><th>订单</th><th>客人</th><th>日期</th><th>间数</th><th>金额</th><th>操作</th></tr></thead>
-<tbody>{trs or '<tr><td colspan="6" class="muted">今天没有记录</td></tr>'}</tbody></table></div></div>'''
+<tbody>{trs or '<tr><td colspan="6" class="empty-cell">今天没有到店或退房记录；有预订后会自动出现在这里。</td></tr>'}</tbody></table></div></div>'''
     return console_shell(handler, '前台工作台', body, 'arr' if tab != 'dep' else 'dep')
 
 
@@ -1444,7 +1454,7 @@ def page_manager(handler):
     recent = c.execute('''SELECT b.id,b.check_in,b.status,b.amount,u.name FROM booking b
         JOIN users u ON u.id=b.user_id ORDER BY b.id DESC LIMIT 8''').fetchall()
     c.close()
-    trs = ''.join(f'<tr><td>#{b["id"]}</td><td>{escape(b["name"])}</td><td>{b["check_in"]}</td>'
+    trs = ''.join(f'<tr><td>#{b["id"]}</td><td>{escape(b["name"])}</td><td>{cn_date(b["check_in"])}</td>'
                   f'<td>{fmt(b["amount"])}</td><td>{pill(b["status"])}</td></tr>' for b in recent)
     body = f'''<div class="page-head"><div><h1>经营看板</h1><p class="muted">今天 {date.today().isoformat()}</p></div></div>
 <div class="stat-grid">
