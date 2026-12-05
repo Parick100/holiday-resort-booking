@@ -1800,3 +1800,61 @@ body.has-sticky { padding-bottom: 84px; }
   .panel-actions{text-align:left;margin-top:10px}
   .pay-wrap{max-width:none}
 }
+
+/* ---------- UI 第三轮（见 _design/UI_ROUND3_CHECKLIST.md） ---------- */
+.btn{min-height:44px}
+.btn-sm{min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.empty{display:block;border-top:1px solid var(--rule);padding:56px 0;text-align:center;
+  color:var(--ink-3);font-size:14px;line-height:1.9}
+.empty b{display:block;font-family:var(--serif);font-size:20px;color:var(--ink);margin-bottom:6px}
+.review-stars{display:inline-flex;align-items:baseline;gap:6px;font:400 12px var(--sans);color:var(--ink-3)}
+.review-stars b{font:400 15px var(--num);color:var(--ink);letter-spacing:0}
+.review-stars i{font-style:normal;color:var(--rule-2);letter-spacing:.12em}
+.chips{display:flex;gap:28px;border-top:1px solid var(--rule);padding:14px 0 0}
+.chip{border:0;background:none;padding:0 0 8px;border-bottom:1px solid transparent;
+  font-size:13px;color:var(--ink-3);letter-spacing:.02em}
+.chip + .chip{border-left:0;margin:0;padding-left:0}
+.chip.active{color:var(--ink);border-bottom-color:var(--ink);font-weight:400}
+.chip:hover{color:var(--accent);text-decoration:none}
+.table-wrap{position:relative}
+.table-wrap[data-scroll="1"]::after{content:"左右滑动查看全部列 →";position:sticky;left:0;
+  display:block;float:left;clear:both;margin:4px 0 0;font:11px var(--sans);
+  letter-spacing:.14em;color:var(--ink-3);text-transform:uppercase}
+@media (max-width:640px){
+  .site-footer .wrap{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 20px}
+  .site-footer{border-top:1px solid var(--rule);padding-top:32px}
+  .chips{gap:18px;overflow-x:auto}
+  .empty{padding:40px 0}
+}
+
+/* 移动端：分区标题右侧说明不与标题抢行 */
+@media (max-width:640px){
+  .section-head{display:block;margin-bottom:28px}
+  .section-head > .muted{display:block;margin-top:6px;max-width:100%}
+  .section-head h2{font-size:22px}
+  .section-head .muted{font-size:12px;line-height:1.7;max-width:100%}
+  .page-head{flex-wrap:wrap;gap:8px}
+  .site-nav{gap:14px;font-size:12px}
+}
+
+/* ---------- UI 第四轮（见 _design/UI_ROUND4_CHECKLIST.md） ---------- */
+.steps{display:flex;gap:0;list-style:none;margin:0 0 28px;padding:0;
+  border-top:1px solid var(--rule);counter-reset:step}
+.steps li{flex:1;padding:14px 0 12px;border-bottom:1px solid var(--rule);
+  font:11px/1.4 var(--sans);letter-spacing:.16em;color:var(--ink-3);counter-increment:step}
+.steps li::marker{content:""}
+.steps li + li{padding-left:16px;border-left:1px solid var(--rule)}
+.steps li.done{color:var(--ink-2)}
+.steps li.now{color:var(--ink);border-bottom:2px solid var(--ink)}
+.error-page{padding:96px 0 120px;max-width:62ch}
+.error-page h1{font-size:44px;margin:10px 0 14px}
+.error-page .btn{margin-right:12px}
+.rules{columns:2;column-gap:48px;list-style:none;margin:0;padding:0}
+.rules li{break-inside:avoid;padding:10px 0;border-bottom:1px solid var(--rule);font-size:14px;color:var(--ink-2)}
+@media (max-width:640px){
+  .rules{columns:1}
+  .error-page{padding:56px 0 72px}
+  .error-page h1{font-size:32px}
+  .steps li{font-size:10px;letter-spacing:.1em}
+}

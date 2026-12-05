@@ -220,3 +220,22 @@
     requestAnimationFrame(step);
   });
 })();
+
+/* ---------------- 第三轮：窄屏表格滚动提示 ---------------- */
+(function () {
+  'use strict';
+  function mark() {
+    Array.prototype.forEach.call(document.querySelectorAll('.table-wrap'), function (w) {
+      var t = w.querySelector('table');
+      if (!t) return;
+      var overflow = t.scrollWidth - w.clientWidth > 8;
+      if (overflow) { w.setAttribute('data-scroll', '1'); }
+      else { w.removeAttribute('data-scroll'); }
+    });
+  }
+  mark();
+  window.addEventListener('resize', function () {
+    window.clearTimeout(window.__twTimer);
+    window.__twTimer = window.setTimeout(mark, 150);
+  }, { passive: true });
+})();

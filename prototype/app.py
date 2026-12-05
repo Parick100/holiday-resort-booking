@@ -535,7 +535,7 @@ def run_reminders():
 
 
 # ------------------------------------------------------------------ shells
-CSS = '<link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script>'
+CSS = '<link rel="stylesheet" href="/static/app.css?v=20261206"><script src="/static/app.js?v=20261206" defer></script>'
 
 
 SESSION_TTL = 30 * 60
@@ -646,6 +646,25 @@ def console_shell(handler, title, body, active=''):
 <main id="main" class="console-main">{body}</main></div></body></html>'''
 
 
+def error_page(title, text, href='/', label='回到首页'):
+    """404 / 400 / 405 / 500 共用：带品牌头尾的一页说明。"""
+    return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>' + escape(title) + ' · 湖畔度假村</title>' + CSS + '</head>'
+            '<body class="guest"><header class="site-header"><div class="hwrap wrap">'
+            '<a class="brand" href="/"><b>湖畔度假村</b><span>HOLIDAY RESORT</span></a>'
+            '<nav class="site-nav"><a href="/">首页</a><a href="/my">我的行程</a>'
+            '<a href="/faq">常见问题</a></nav></div></header>'
+            '<main id="main"><div class="wrap error-page"><p class="micro">'
+            'HOLIDAY RESORT</p><h1>' + escape(title) + '</h1>'
+            '<p class="muted">' + escape(text) + '</p>'
+            '<p><a class="btn btn-primary" href="' + href + '">' + escape(label) + '</a>'
+            '<a class="btn btn-ghost" href="/faq">看看常见问题</a></p></div></main>'
+            '<footer class="site-footer"><div class="wrap"><div><b>湖畔度假村</b>'
+            '<div class="muted">湖景路 88 号 · 客服 400-000-0000（8:00–22:00）</div></div></div>'
+            '</footer></body></html>')
+
+
 def alert(kind, text):
     return f'<div class="alert alert-{kind}">{text}</div>' if text else ''
 
@@ -723,9 +742,10 @@ def page_home(handler, q):
         if not sep:
             head, rest = '匿名客人', r['text']
         rev += ('<div class="review"><div class="review-head"><span class="avatar">%s</span>'
-                '<div><b>%s</b></div><span class="review-stars">%s%s</span></div>'
-                '<p>%s</p></div>') % (escape(head[:1]), escape(head), '★' * r['score'],
-                                       '☆' * (5 - r['score']), escape(rest))
+                '<div><b>%s</b></div><span class="review-stars"><b>%d</b> 分'
+                '<i aria-hidden="true">%s%s</i></span></div>'
+                '<p>%s</p></div>') % (escape(head[:1]), escape(head), r['score'],
+                                       '★' * r['score'], '☆' * (5 - r['score']), escape(rest))
     avg = ('%.1f' % (agg['s'] or 0)) if agg['n'] else '—'
 
     faq3 = ''.join('<details class="faq-item"><summary>%s</summary><p>%s</p></details>' % (
@@ -1047,7 +1067,8 @@ def page_pay(handler, bid):
                   STATUS_CN.get(b['status'], b['status']), b['id'])
 
     body = f'''<div class="wrap pay-wrap" style="padding-top:28px">
-  <div class="page-head bare"><h1>确认并支付</h1><span class="muted">订单号 #{b["id"]}</span></div>
+  <ol class="steps"><li class="done">选房</li><li class="done">确认</li><li class="now">支付</li><li>完成</li></ol>
+<div class="page-head bare"><h1>确认并支付</h1><span class="muted">订单号 #{b["id"]}</span></div>
   {notice}
   <div class="panel"><dl class="kv">
     <dt>房型</dt><dd>{escape(tp["name"]) if tp else "房型信息待补充"}</dd>
@@ -1661,7 +1682,7 @@ def page_waitlist_staff(handler):
   <p class="muted">排队中 {waiting} 条。房晚释放后系统自动置为「已通知」，客人可在「我的行程」看到。</p></div></div>
 <div class="panel"><div class="table-wrap"><table class="table">
 <thead><tr><th>房型</th><th>期望日期</th><th>晚数</th><th>客人</th><th>状态</th><th>当前可订</th></tr></thead>
-<tbody>{''.join(trs) or '<tr><td colspan="6" class="muted">暂无候补登记</td></tr>'}</tbody></table></div></div>'''
+<tbody>{''.join(trs) or '<tr><td colspan="6" class="empty-cell">还没有候补登记；满房时客人可以在房型页加入。</td></tr>'}</tbody></table></div></div>'''
     return console_shell(handler, '候补名单', body, 'wait')
 
 
@@ -2253,32 +2274,21 @@ class App(http.server.BaseHTTPRequestHandler):
                     '/console/housekeeping/done/', '/console/bookings/cancel/',
                     '/console/staff/toggle/', '/console/staff/reset/')
         if method == 'GET' and path.startswith(mutating):
-            html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-                    '<title>方法不允许</title>' + CSS + '</head><body class="guest">'
-                    '<div class="wrap" style="padding-top:96px"><h1>这个操作需要提交表单</h1>'
-                    '<p class="muted">请回到控制台页面，用页面上的按钮完成操作。</p>'
-                    '<p><a class="btn btn-primary" href="/console/front_desk">返回工作台</a></p></div>'
-                    '</body></html>')
+            html = error_page('这个操作需要提交表单',
+                              '请回到控制台页面，用页面上的按钮完成操作。',
+                              '/console/front_desk', '返回工作台')
             self.send_bytes(405, html.encode('utf-8')); return ''
         try:
             release_expired()
             html = self.route(method, path, q, form)
         except (ValueError, TypeError) as e:
-            html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-                    '<title>参数不正确</title>' + CSS + '</head><body class="guest">'
-                    '<div class="wrap" style="padding-top:96px"><h1>参数不正确</h1>'
-                    '<p class="muted">链接里的日期、房号或房型无法识别，请从首页重新搜索。</p>'
-                    '<p><a class="btn btn-primary" href="/">回到首页</a></p></div></body></html>')
+            html = error_page('参数不正确',
+                              '链接里的日期、房号或房型无法识别，请从首页重新搜索。',
+                              '/', '回到首页')
             self.send_bytes(400, html.encode('utf-8')); return ''
         except Exception as e:
-            page = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-                    '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                    '<title>页面暂时打不开</title>' + CSS + '</head><body>'
-                    '<div class="wrap" style="max-width:560px;padding-top:70px;text-align:center">'
-                    '<h1>这页暂时打不开</h1>'
-                    '<p class="muted">订单与库存没有受到影响，请稍后重试。</p>'
-                    '<p><a class="btn btn-primary" href="/">回到首页</a> '
-                    '<a class="btn btn-ghost" href="/my">我的行程</a></p></div></body></html>')
+            page = error_page('这页暂时打不开',
+                              '订单与库存没有受到影响，请稍后重试。', '/', '回到首页')
             self.send_bytes(500, page.encode('utf-8')); return
         if html is not None and not getattr(self, '_redirected', False):
             self.send_bytes(200, html.encode('utf-8'))
@@ -2349,14 +2359,8 @@ class App(http.server.BaseHTTPRequestHandler):
         if path == '/console/manager/audit': return page_audit(self)
         if path == '/console/manager/reminders': return page_reminders(self)
         if path == '/export': return page_export(self, q)
-        page = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-                '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                '<title>页面不存在</title>' + CSS + '</head><body>'
-                '<div class="wrap" style="padding-top:80px;max-width:560px;text-align:center">'
-                '<h1 style="font-size:56px;margin:0">404</h1>'
-                '<p class="muted">这个页面不存在，可能是链接过期了。</p>'
-                '<a class="btn btn-primary" href="/">回到首页</a> '
-                '<a class="btn btn-ghost" href="/console/front_desk">去控制台</a></div></body></html>')
+        page = error_page('404 · 页面不存在',
+                          '这个地址不存在，可能是链接过期了。', '/', '回到首页')
         self.send_bytes(404, page.encode('utf-8')); return None
 
 
