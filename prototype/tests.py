@@ -58,10 +58,10 @@ class Client:
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(self.jar), NoRedirect)
 
-    def request(self, path, data=None):
+    def request(self, path, data=None, headers=None):
         url = 'http://127.0.0.1:%d%s' % (PORT, path)
         body = urllib.parse.urlencode(data).encode() if data is not None else None
-        req = urllib.request.Request(url, data=body)
+        req = urllib.request.Request(url, data=body, headers=headers or {})
         try:
             r = self.opener.open(req, timeout=10)
             return r.status, r.headers.get('Location'), r.read().decode('utf-8', 'ignore')
@@ -71,8 +71,8 @@ class Client:
     def get(self, p):
         return self.request(p)
 
-    def post(self, p, data):
-        return self.request(p, data)
+    def post(self, p, data, headers=None):
+        return self.request(p, data, headers)
 
     def login(self, email, pwd='demo'):
         return self.post('/login', {'email': email, 'password': pwd})
@@ -161,7 +161,7 @@ def test_payment_guards():
     n_pay = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (bid,)).fetchone()[0]
     st1 = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     con.close()
-    case(g, 'C1 非法支付方式被拒且不产生支付', '请选择支付宝或微信支付' in body(cash) and n_pay == 0 and st1 == 'PENDING',
+    case(g, 'C1 非法支付方式被拒且不产生支付', 'err=method' in (cash[1] or '') and n_pay == 0 and st1 == 'PENDING',
          '支付 %d 条 / 状态 %s' % (n_pay, st1))
 
     con = sqlite3.connect(TMPDB, timeout=10)
@@ -172,7 +172,7 @@ def test_payment_guards():
     n2 = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (bid,)).fetchone()[0]
     st2 = con.execute('SELECT status FROM booking WHERE id=?', (bid,)).fetchone()[0]
     con.close()
-    case(g, 'C2 金额被篡改时拒付且订单仍待支付', '订单金额已变动' in body(tamper) and n2 == 0 and st2 == 'PENDING',
+    case(g, 'C2 金额被篡改时拒付且订单仍待支付', 'err=amount' in (tamper[1] or '') and n2 == 0 and st2 == 'PENDING',
          '支付 %d 条 / 状态 %s' % (n2, st2))
 
     con = sqlite3.connect(TMPDB, timeout=10)
@@ -200,26 +200,27 @@ def test_permissions():
     case(g, 'D5 前台访问员工账号页被拦', expect_redirect(staff.get('/console/staff'), '/login'), '')
     case(g, 'D6 前台可访问预订管理', staff.get('/console/bookings')[0] == 200, '')
     case(g, 'D7 客房不可访问预订管理', expect_redirect(house.get('/console/bookings'), '/login'), '')
-    case(g, 'D8 经理可访问导出拦截页', mgr.get('/export')[0] == 200, '')
-    case(g, 'D9 前台不可访问导出', expect_redirect(staff.get('/export'), '/login'), '')
+    case(g, 'D8 经理可访问导出拦截页', mgr.post('/export', {'reason': 'd8-check'})[0] == 200, '')
+    case(g, 'D9 前台不可访问导出', expect_redirect(staff.post('/export', {'reason': 'd9-check'}), '/login'), '')
 
 
 def test_privacy():
     g = 'E 隐私'
     con0 = sqlite3.connect(TMPDB, timeout=10)
-    con0.execute("INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at) "
+    cur = con0.execute("INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at) "
                  "VALUES(1,1,?,?,1,760,'CONFIRMED','2026-01-01T00:00:00')",
                  (time.strftime('%Y-%m-%d'), time.strftime('%Y-%m-%d', time.localtime(time.time() + 86400))))
+    audit_bid = cur.lastrowid
     con0.commit(); con0.close()
     f = Client(); f.login('front@demo')
     page = body(f.get('/console/front_desk/guests'))
-    case(g, 'E1 客人手机号默认打码', '***' in page and '13812345678' not in page, '')
-    no_reason = f.post('/reveal', {'bid': 1, 'reason': ''})
+    case(g, 'E1 客人手机号默认打码', '***5678' in page and '13812345678' not in page, '')
+    no_reason = f.post('/reveal', {'bid': audit_bid, 'reason': ''})
     case(g, 'E2 揭示不填理由被拒', '填写查看理由' in body(no_reason), '')
     con = sqlite3.connect(TMPDB, timeout=10)
     before = con.execute("SELECT COUNT(*) FROM access_log WHERE field='phone'").fetchone()[0]
     con.close()
-    f.post('/reveal', {'bid': 1, 'reason': '客人电话确认到店时间'})
+    f.post('/reveal', {'bid': audit_bid, 'reason': '客人电话确认到店时间'})
     con = sqlite3.connect(TMPDB, timeout=10)
     after = con.execute("SELECT COUNT(*) FROM access_log WHERE field='phone'").fetchone()[0]
     con.close()
@@ -230,8 +231,8 @@ def test_privacy():
     case(g, 'E4 客房页面无客人姓名', '林小雨' not in hk and '手机' not in hk, '')
 
     m = Client(); m.login('manager@demo')
-    case(g, 'E5 导出必须填理由', '导出理由' in body(m.get('/export')), '')
-    csv = body(m.get('/export?reason=monthly-review'))
+    case(g, 'E5 导出必须填理由', '导出理由' in body(m.post('/export', {})), '')
+    csv = body(m.post('/export', {'reason': 'monthly-review'}))
     case(g, 'E6 导出带水印且手机打码', '导出人' in csv and '13812345678' not in csv, '')
 
 
@@ -294,6 +295,8 @@ def test_ui_blocks():
     case(g, 'H4 房型页含预订框与设施', 'book-box' in room and 'amenities' in room, '')
     search = body(c.get('/search?from=%s&to=%s&rooms=1' % (D(24), D(26))))
     case(g, 'H5 搜索页含排序与人数筛选', 'sort-select' in search and 'chips' in search, '')
+    faq = Client().get('/faq')
+    case(g, 'H6 常见问题页可访问', faq[0] == 200 and '常见问题' in body(faq), '%s' % faq[0])
 
 
 
@@ -648,11 +651,11 @@ def test_regressions():
     con = sqlite3.connect(TMPDB, timeout=10)
     n_pay = con.execute('SELECT COUNT(*) FROM payment WHERE booking_id=?', (b2,)).fetchone()[0]
     con.close()
-    case(g, 'K2 取消后支付被拒', n_pay == 0 and '不需要再付款' in body(pay_after), '%d 条支付' % n_pay)
+    case(g, 'K2 取消后支付被拒', n_pay == 0 and 'err=status' in (pay_after[1] or ''), '%d 条支付' % n_pay)
 
     # K3 缺字段的预订请求不再 500
     bad = guest.post('/book', {'from': D(38), 'to': D(39), 'rooms': 1})
-    case(g, 'K3 缺字段返回跳转而非 500', bad[0] != 500, 'status=%s' % bad[0])
+    case(g, 'K3 缺字段返回跳转而非 500', bad[0] == 302 and 'err=bad' in (bad[1] or ''), 'status=%s %s' % (bad[0], bad[1]))
 
     # K4 rate=inf 被拒
     r = mg.post('/console/manager/rates', {'type': 1, 'rate': 'inf'})
@@ -721,12 +724,161 @@ def test_regressions():
     case(g, 'K11 负房间数被夹紧', '¥-' not in html, '')
 
 
+def test_security_regressions():
+    """L 组：安全审计修复的回归（路径、授权、CSRF、会话、CSV、DoS、GET、房号）。"""
+    g = 'L 安全'
+    import socket
+
+    # L1/L2 静态路径穿越与盘符
+    leak = Client().get('/static/C:/Windows/win.ini')
+    case(g, 'L1 盘符绝对路径被拒', leak[0] == 404 and '[fonts]' not in body(leak), '%s' % leak[0])
+    leak2 = Client().get('/static//Windows/win.ini')
+    case(g, 'L2 绝对路径穿越被拒', leak2[0] == 404, '%s' % leak2[0])
+
+    # L3 /reveal 越界：前台揭示一个未来订单
+    guest = Client(); guest.login('guest@demo')
+    guest.post('/book', {'type': 1, 'from': D(9), 'to': D(10), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    future = con.execute('SELECT MAX(id) FROM booking').fetchone()[0]
+    con.close()
+    fd = Client(); fd.login('front@demo')
+    scoped = fd.post('/reveal', {'bid': future, 'reason': 'scope check'})
+    case(g, 'L3 前台不能揭示非今日订单', '13812345678' not in body(scoped) and '只能查看今日' in body(scoped), '')
+
+    # L4 CSRF：跨源 POST 被拒
+    mgr = Client(); mgr.login('manager@demo')
+    crossed = mgr.post('/console/manager/rates', {'type': 1, 'rate': '381'},
+                       headers={'Origin': 'https://evil.example'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    rate = con.execute('SELECT nightly_rate FROM room_type WHERE id=1').fetchone()[0]
+    con.close()
+    case(g, 'L4 跨源 POST 被拒', crossed[0] == 403 and rate == 380, '%s rate=%s' % (crossed[0], rate))
+
+    # L5 Cookie SameSite（从真实响应头读）
+    import http.client
+    c5 = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
+    c5.request('POST', '/login', body=urllib.parse.urlencode({'email': 'guest@demo', 'password': 'demo'}),
+               headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    r5 = c5.getresponse(); set_cookie = r5.getheader('Set-Cookie') or ''
+    r5.read(); c5.close()
+    case(g, 'L5 会话 Cookie 带 SameSite', 'SameSite=Lax' in set_cookie and 'HttpOnly' in set_cookie, set_cookie[:60])
+
+    # L6 重新登录使旧会话失效
+    c6 = Client(); c6.login('guest@demo')
+    old_sid = None
+    for ck in c6.jar:
+        if ck.name == 'sid':
+            old_sid = ck.value
+    c6.login('guest@demo')
+    stale = A.SESSIONS.get(old_sid)
+    case(g, 'L6 重新登录轮换会话', stale is None, 'old sid alive=%s' % bool(stale))
+
+    # L7 CSV 公式注入被转义
+    reg = Client()
+    reg.post('/register', {'name': '=cmd|calc', 'email': 'csv.test@example.com', 'password': 'abc12345'})
+    reg.post('/book', {'type': 3, 'from': D(85), 'to': D(86), 'rooms': 1})
+    m7 = Client(); m7.login('manager@demo')
+    csv_text = body(m7.post('/export', {'reason': 'csv check'}))
+    case(g, 'L7 CSV 公式被前置单引号', "'=cmd|calc" in csv_text, '')
+
+    # L8 员工停用保护
+    con = sqlite3.connect(TMPDB, timeout=10)
+    mgr_id = con.execute("SELECT id FROM users WHERE email='manager@demo'").fetchone()[0]
+    guest_id = con.execute("SELECT id FROM users WHERE email='guest@demo'").fetchone()[0]
+    con.close()
+    self_try = mgr.post('/console/staff/toggle/%d' % mgr_id, {})
+    guest_try = mgr.post('/console/staff/toggle/%d' % guest_id, {})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    gstat = con.execute('SELECT status FROM users WHERE id=?', (guest_id,)).fetchone()[0]
+    con.close()
+    case(g, 'L8 不能停用自己或客人', 'err=self' in (self_try[1] or '') and 'err=guest' in (guest_try[1] or '')
+         and (gstat or 'ACTIVE') == 'ACTIVE', '%s %s' % (self_try[1], guest_try[1]))
+
+    # L9 请求体上限 413
+    ok413 = False
+    try:
+        so = socket.create_connection(('127.0.0.1', PORT), timeout=5)
+        so.sendall(b'POST /login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n')
+        data = so.recv(200); so.close()
+        ok413 = b'413' in data
+    except Exception:
+        pass
+    case(g, 'L9 超大请求体被拒', ok413, '')
+
+    # L10 GET 不能导出或登出
+    case(g, 'L10 GET /export 与 /logout 被拒',
+         Client().get('/export')[0] == 405 and Client().get('/logout')[0] == 405, '')
+
+    # L11 房号注入被拒
+    bad_room = mgr.post('/console/rooms/manage', {'act': 'add', 'room_no': '<b>x</b>', 'type': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    injected = con.execute("SELECT COUNT(*) FROM room WHERE room_no LIKE '%<%'").fetchone()[0]
+    con.close()
+    case(g, 'L11 非法房号被拒', injected == 0 and '只能是' in body(bad_room), '')
+
+    # L12 安全响应头
+    c12 = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
+    c12.request('GET', '/')
+    r12 = c12.getresponse(); hdrs = {k.lower(): v for k, v in r12.getheaders()}
+    r12.read(); c12.close()
+    case(g, 'L12 安全响应头存在',
+         hdrs.get('x-frame-options') == 'DENY' and 'default-src' in (hdrs.get('content-security-policy') or ''),
+         str({k: hdrs.get(k) for k in ('x-frame-options', 'referrer-policy')}))
+
+
+def test_p0_regressions():
+    """M 组：测试审计的 3 个 P0（会员并发、金额契约、method 缺省）。"""
+    g = 'M P0'
+    import concurrent.futures
+
+    # M1 并发开通会员只扣一次费
+    reg = Client()
+    reg.post('/register', {'name': '并发会员', 'email': 'member.race@example.com', 'password': 'abc12345'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    uid = con.execute("SELECT id FROM users WHERE email='member.race@example.com'").fetchone()[0]
+    con.close()
+
+    def hit(_):
+        c = Client(); c.login('member.race@example.com', 'abc12345')
+        return c.post('/member', {})[0]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(hit, range(8)))
+    con = sqlite3.connect(TMPDB, timeout=10)
+    n = con.execute("SELECT COUNT(*) FROM payment WHERE kind='MEMBERSHIP' AND idempotency_key LIKE ?",
+                    ('MEM%d-%%' % uid,)).fetchone()[0]
+    con.close()
+    case(g, 'M1 并发开通会员只扣一次费', n == 1, '%d 条会员支付' % n)
+
+    # M2 前端改价被拒（接口层可触发 FR-PAY-003）
+    g2 = Client(); g2.login('guest@demo')
+    g2.post('/book', {'type': 1, 'from': D(50), 'to': D(51), 'rooms': 1})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    bid = con.execute('SELECT MAX(id) FROM booking').fetchone()[0]
+    con.close()
+    bad_amount = g2.post('/pay/%d' % bid, {'method': 'ALIPAY', 'amount': '1'})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    paid = con.execute("SELECT COUNT(*) FROM payment WHERE booking_id=? AND kind='ROOM'", (bid,)).fetchone()[0]
+    con.close()
+    case(g, 'M2 篡改金额被拒', 'err=amount' in (bad_amount[1] or '') and paid == 0,
+         '%s / %d 条' % (bad_amount[1], paid))
+
+    # M3 不传 method 不再默认成功
+    no_method = g2.post('/pay/%d' % bid, {})
+    con = sqlite3.connect(TMPDB, timeout=10)
+    paid3 = con.execute("SELECT COUNT(*) FROM payment WHERE booking_id=? AND kind='ROOM'", (bid,)).fetchone()[0]
+    con.close()
+    case(g, 'M3 缺少支付方式被拒', 'err=method' in (no_method[1] or '') and paid3 == 0,
+         '%s / %d 条' % (no_method[1], paid3))
+
+
 def main():
     verbose = '--verbose' in sys.argv
     start_server()
     for fn in (test_auth, test_booking_flow, test_payment_guards, test_permissions,
                test_privacy, test_inventory, test_expiry, test_ui_blocks, test_staff_ops,
-               test_release_and_guards, test_regressions):
+               test_release_and_guards, test_regressions, test_security_regressions,
+               test_p0_regressions):
         try:
             fn()
         except Exception as e:

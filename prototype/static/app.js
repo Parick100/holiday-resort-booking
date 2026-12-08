@@ -5,13 +5,21 @@
   /* ---------------- 房型详情：缩略图切换 ---------------- */
   var main = document.querySelector('.gallery-main img');
   var thumbs = document.querySelectorAll('.gallery-thumbs img');
-  thumbs.forEach(function (t) {
-    t.addEventListener('click', function () {
+  thumbs.forEach(function (t, i) {
+    // 键盘可达性放在动效模块之外，reduced-motion 下同样可用
+    t.setAttribute('tabindex', '0');
+    t.setAttribute('role', 'button');
+    t.setAttribute('aria-label', '查看第 ' + (i + 1) + ' 张图片');
+    function swap() {
       if (!main) return;
       var full = t.getAttribute('data-full') || t.src;
       main.src = full;
       thumbs.forEach(function (x) { x.classList.remove('active'); });
       t.classList.add('active');
+    }
+    t.addEventListener('click', swap);
+    t.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); swap(); }
     });
   });
   if (thumbs.length && main) { thumbs[0].classList.add('active'); }

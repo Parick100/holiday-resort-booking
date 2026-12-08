@@ -1862,3 +1862,14 @@ body.has-sticky { padding-bottom: 84px; }
 .steps li::before{content:none}
 .steps{counter-reset:none}
 
+
+/* ---------- UI/无障碍审计修复（2026-12-08） ---------- */
+.search-card input:focus, .search-card input:focus-visible,
+.search-card select:focus, .search-card select:focus-visible{
+  outline:2px solid var(--accent); outline-offset:2px; border-bottom-color:var(--accent)}
+.cal-day.is-full b, .cal-day.is-full span{color:var(--ink-3)}
+.site-footer .muted, .site-footer .wrap > div:not(:first-child) > b{color:var(--ink-2)}
+/* 1024 的 5 列规则不要压到 640 以下 */
+@media (min-width:641px) and (max-width:1024px){
+  .facts-strip{grid-template-columns:repeat(5,minmax(0,1fr))}
+}
