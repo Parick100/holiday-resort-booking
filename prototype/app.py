@@ -570,7 +570,7 @@ def run_reminders():
 
 
 # ------------------------------------------------------------------ shells
-CSS = '<link rel="stylesheet" href="/static/app.css?v=20261206"><script src="/static/app.js?v=20261206" defer></script>'
+CSS = '<link rel="stylesheet" href="/static/app.css?v=20261209d"><script src="/static/app.js?v=20261209d" defer></script>'
 
 
 SESSION_TTL = 30 * 60
@@ -678,13 +678,16 @@ def console_shell(handler, title, body, active=''):
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{escape(title)} · 员工控制台</title>{CSS}</head><body class="console-body">
-<header class="site-header"><div class="hwrap wrap">
+<header class="site-header console-header"><div class="hwrap wrap">
   <a class="brand" href="/console/{u["role"].lower()}"><b>湖畔度假村</b><span>员工控制台</span></a>
-  <nav class="site-nav"><span class="console-role">{ROLE_CN[u["role"]]} · {escape(u["name"])}</span></nav>
-  <div class="user-menu"><span class="avatar">{escape(u["name"][:1])}</span>
-    <form method="post" action="/logout" style="margin:0"><button class="btn btn-ghost btn-sm">退出</button></form></div>
+  <div class="console-top">
+    <span class="console-role">{ROLE_CN[u["role"]]} · {escape(u["name"])}</span>
+    <form method="post" action="/logout" style="margin:0"><button class="btn btn-ghost btn-sm">退出</button></form>
+  </div>
 </div></header>
-<div class="console"><aside class="console-side"><div class="side-title">工作台</div>{side}</aside>
+<div class="console"><aside class="console-side"><div class="side-title">工作台</div>{side}
+  <form method="post" action="/logout" class="side-logout" style="margin:0">
+    <button class="btn btn-ghost btn-sm">退出登录</button></form></aside>
 <main id="main" class="console-main">{body}</main></div></body></html>'''
 
 

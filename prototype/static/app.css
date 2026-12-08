@@ -1873,3 +1873,127 @@ body.has-sticky { padding-bottom: 84px; }
 @media (min-width:641px) and (max-width:1024px){
   .facts-strip{grid-template-columns:repeat(5,minmax(0,1fr))}
 }
+
+/* ---------- 手机端适配（2026-12-09）：公共页面 ---------- */
+@media (max-width: 640px){
+  .hero{height:56vh;min-height:320px}
+  .hero h1{font-size:clamp(28px,8vw,38px)}
+  .listing-photo{aspect-ratio:3/2}
+  .btn-sm{min-height:44px}
+  .site-header .hwrap{padding:10px 16px;gap:10px}
+  .site-nav{gap:12px;font-size:12px;flex-wrap:wrap}
+  .search-card .field{padding:14px 18px}
+  .page-head .row{flex-wrap:wrap;gap:10px;width:100%}
+  .sort-label{flex:1 1 auto}
+  .chips{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .avail-cal{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .cal-day{padding:10px 2px}
+  .cal-day b{font-size:15px}
+  .kv{grid-template-columns:1fr;gap:4px 0}
+  .kv dt{margin-top:12px}
+  .sticky-bar{display:block}
+}
+/* ---------- 控制台手机端：侧栏改成横向导航条 ---------- */
+@media (max-width: 900px){
+  .console{display:block}
+  .console-side{position:static;display:flex;gap:20px;overflow-x:auto;padding:12px 20px;
+    border-right:0;border-bottom:1px solid var(--rule);-webkit-overflow-scrolling:touch}
+  .side-title{display:none}
+  .side-link{white-space:nowrap;border-left:0;padding:6px 0}
+  .side-link.active{border-bottom:2px solid var(--ink)}
+  .console-main{padding:20px 18px 60px}
+  .filter-bar{flex-wrap:wrap;gap:12px}
+  .filter-bar .field{flex:1 1 46%;min-width:160px}
+  .console-body .hwrap{padding:10px 16px;gap:10px;flex-wrap:wrap}
+  .console-role{font-size:12px}
+  .console-body .table{min-width:640px}
+  .stat-grid{grid-template-columns:1fr 1fr;gap:12px}
+}
+
+/* 控制台手机端二次修正：头部一行放下 品牌/角色/退出，侧栏横向不换行 */
+@media (max-width: 900px){
+  .console-body .hwrap{display:flex;flex-wrap:nowrap;align-items:center;gap:10px}
+  .console-body .brand{flex:0 0 auto}
+  .console-body .brand span{display:none}
+  .console-body .site-nav{order:2;margin-left:auto;flex:0 0 auto}
+  .console-role{display:inline-block;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .console-body .user-menu{order:3;flex:0 0 auto}
+  .console-body .user-menu .avatar{display:none}
+  .console-side{flex-wrap:nowrap}
+  .side-link{flex:0 0 auto}
+  .filter-bar{display:flex;flex-wrap:wrap;gap:12px}
+  .filter-bar .field{flex:1 1 40%;min-width:150px}
+}
+
+/* 控制台手机端三次修正：退出按钮与筛选输入宽度 */
+@media (max-width: 900px){
+  .console-body .user-menu{display:flex;align-items:center;gap:6px;margin-left:6px}
+  .console-body .user-menu form{display:block;margin:0}
+  .console-body .user-menu .btn{padding:6px 12px;min-height:36px;white-space:nowrap}
+  .filter-bar{display:flex;flex-wrap:wrap;gap:10px}
+  .filter-bar .field{flex:1 1 44%;min-width:0}
+  .filter-bar input,.filter-bar select{width:100%;min-width:0;box-sizing:border-box}
+  .filter-bar .btn{flex:0 0 auto}
+}
+
+/* 手机端硬覆盖：控制台头部三列、筛选表单单行可换行 */
+@media (max-width: 900px){
+  .console-body header .hwrap{display:grid!important;grid-template-columns:1fr auto auto;align-items:center;column-gap:8px}
+  .console-body header .brand{grid-column:1;min-width:0}
+  .console-body header .site-nav{grid-column:2;margin:0!important}
+  .console-body header .user-menu{grid-column:3;display:flex!important;margin:0!important}
+  .console-main form.filter-bar{display:flex!important;flex-wrap:wrap!important}
+  .console-main form.filter-bar .field{flex:1 1 44%!important;min-width:0!important}
+  .console-main form.filter-bar .field select,
+  .console-main form.filter-bar .field input{width:100%!important;box-sizing:border-box}
+}
+
+/* 控制台头部（新结构）与筛选表单：确定性布局，手机端一行放下 */
+.console-header .hwrap{display:flex!important;align-items:center;gap:10px;justify-content:space-between}
+.console-top{display:flex;align-items:center;gap:10px;margin-left:auto;min-width:0}
+.console-role{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+.console-main form.filter-bar{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))!important;
+  gap:10px;align-items:end}
+.console-main form.filter-bar .field{min-width:0}
+.console-main form.filter-bar .field select,
+.console-main form.filter-bar .field input{width:100%;box-sizing:border-box}
+@media (max-width:900px){
+  .console-header .brand span{display:none}
+  .console-role{max-width:46vw;font-size:12px}
+  .console-main form.filter-bar{grid-template-columns:1fr 1fr!important}
+  .console-main form.filter-bar .btn{justify-self:start}
+}
+
+/* 手机窄屏最后一道：控制台头部与筛选表单不横向溢出 */
+@media (max-width: 640px){
+  .console-header .hwrap{padding:8px 12px!important}
+  .console-header .brand b{font-size:16px}
+  .console-role{max-width:32vw!important}
+  .console-top{gap:6px}
+  .console-main form.filter-bar{grid-template-columns:1fr!important;width:100%!important}
+  .console-main form.filter-bar .btn{justify-self:start}
+}
+
+/* 手机端控制台头部：只保留品牌与退出，角色名隐藏，彻底避免溢出 */
+@media (max-width: 640px){
+  .console-header .console-role{display:none!important}
+  .console-header .console-top{margin-left:auto!important}
+  .console-header .hwrap{width:100%!important;max-width:100vw!important;overflow:hidden}
+  .console-header .brand{min-width:0;overflow:hidden;white-space:nowrap}
+  .console-header .brand b{font-size:16px}
+}
+
+/* 手机端：品牌不抢占宽度；退出登录固定放在横向导航条末尾 */
+.side-logout{display:none}
+@media (max-width: 900px){
+  .console-header .brand{flex:0 0 auto!important}
+  .console-header .console-top{flex:0 0 auto!important}
+  .side-logout{display:block!important;flex:0 0 auto;margin-left:auto;padding-left:12px;border-left:1px solid var(--rule)}
+  .side-logout .btn{min-height:40px;white-space:nowrap}
+}
+
+/* 手机端：退出登录放在横向导航条最左侧，第一屏可见 */
+@media (max-width: 900px){
+  .side-logout{order:-1!important;margin-left:0!important;padding-left:0!important;
+    padding-right:12px;border-left:0!important;border-right:1px solid var(--rule)}
+}

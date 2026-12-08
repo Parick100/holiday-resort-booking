@@ -3,29 +3,44 @@
 CS1530 Software Engineering group project (SCUPI, 2026/2027 Semester 1), Group 7.
 A working prototype of a resort booking system plus the four stage deliverables.
 
-**Status at submission:** 97 automated cases (97/97 passing), 31 functional defects and 15 security
-findings closed, search p95 14 ms on 200 rooms / 18 000 inventory rows.
+**Status:** 97 automated cases (97/97 passing), 31 functional defects and 15 security findings closed,
+search p95 14 ms on 200 rooms / 18 000 inventory rows, verified at 1440 / 1024 / 390 px.
+
+## Live demo (public HTTPS)
+
+```bat
+cd prototype
+start_public.bat
+```
+
+This starts the site on `http://127.0.0.1:8765` and opens a Cloudflare quick tunnel; look for the
+`https://<name>.trycloudflare.com` line in the window. The quick-tunnel hostname is issued per start, so it
+changes every time; the host machine must stay on while the link is used. For a fixed production address,
+run a named Cloudflare tunnel with your own domain instead.
 
 ## Repository layout
 
 ```
 prototype/            runnable application and its automated test suite
-  app.py              single-file server: routes, domain logic, SQLite (about 2 500 lines)
+  app.py              single-file server: routes, domain logic, SQLite (about 2 600 lines)
   tests.py            97 automated cases (standard library only)
   bench.py            performance baseline: 200 rooms x 90 days, cleans up after itself
   seed_demo.py        builds today's demo data (arrivals, in-house, completed, waitlist)
+  backup.py           online consistent snapshot + integrity check
+  start_public.bat    local server + public HTTPS quick tunnel (Windows)
   static/             hand-written CSS and JS, SVG art, real photographs
-docs/                 final deliverables (PDF)
+docs/                 final deliverables (PDF) + mobile screenshots
   Stage1-Requirements.pdf
   Stage2-Design.pdf
-  Stage3-Test-Report.pdf      test report, 7 pages
-  Stage4-Final-Report.pdf     final report, 23 pages (Stage 4)
-  Stage4-Slides.pdf           12-slide final presentation
+  Stage3-Test-Report.pdf
+  Stage4-Final-Report.pdf        final report, 23 pages
+  Stage4-Slides.pdf              12-slide final presentation
   Final-Report-Materials-CN.pdf
+  mobile/                        screenshots at 390 px (home, search, console)
 evidence/test_run.log raw output of the last full test run
 ```
 
-## Quick start
+## Quick start (local only)
 
 ```bash
 cd prototype
@@ -44,26 +59,30 @@ Demo accounts, password `demo` for all:
 | `member@demo` | member (active) | member price everywhere |
 | `expired@demo` | member (expired) | price reverts to list |
 
+## Mobile
+
+The booking site is single-column below 640 px with a scrolling photo strip, a full-width search card and a
+sticky price bar. The staff console turns its sidebar into a horizontal navigation strip (退出登录 first),
+stacks the filter form, and keeps wide tables in their own scroll container with a "左右滑动查看全部列"
+hint. Layouts were checked at 1440, 1024 and 390 px; screenshots are in `docs/mobile/`.
+
 ## Testing and benchmarking
 
 ```bash
 python tests.py               # 97 cases, exits non-zero on failure
-python bench.py --rounds 20   # seeds 200 rooms x 90 days, prints p50/p95, cleans up
+python bench.py --rounds 20   # 200 rooms x 90 days, prints p50/p95, cleans up
+python backup.py              # online snapshot + integrity_check
 ```
-
-The suite starts its own server on an OS-assigned port, builds a temporary SQLite database, and deletes
-it afterwards, so it never touches `resort.db`.
 
 ## Security posture
 
-The prototype implements: scrypt password hashing with per-user salt, account lockout, session rotation
-and revocation, role-guarded consoles, masked phone numbers with audited reveal, watermarked export with a
-row cap, append-only audit log (SQLite triggers), parameterised SQL, HTML escaping, request-body cap,
-`SameSite=Lax` plus Origin/`Sec-Fetch-Site` checks on POST, restricted `/static/` resolution, and CSV
-formula escaping. Twelve security regressions (group L) and three P0 regressions (group M) guard them.
+scrypt with per-user salt, lockout, session rotation and revocation, role-guarded consoles, masked phone
+numbers with audited reveal, watermarked export with a row cap, append-only audit log, parameterised SQL,
+HTML escaping, request-body cap, `SameSite=Lax` plus Origin/`Sec-Fetch-Site` checks on POST, confined
+`/static/` resolution, CSV formula escaping, `/health`. Groups L (12) and M (3) guard these.
 
 Not implemented and stated as gaps: real payment settlement, SMTP delivery, a per-form CSRF token,
-multi-language, and load beyond 200 rooms.
+multi-language, load beyond 200 rooms, CR2.
 
 ## Team
 
