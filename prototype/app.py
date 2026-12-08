@@ -12,7 +12,7 @@ from html import escape
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(BASE, 'resort.db')
-PORT = 8765
+PORT = int(os.environ.get('RESORT_PORT', '8765'))
 SESSIONS = {}          # sid -> (user_id, last_seen_ts)
 ACCOUNTS = {
     'guest@demo':   ('林小雨', '13812345678', 'GUEST',        'demo'),
@@ -62,6 +62,7 @@ def db():
     c = sqlite3.connect(DB, timeout=10)
     c.row_factory = sqlite3.Row
     c.execute('PRAGMA foreign_keys = ON')
+    c.execute('PRAGMA busy_timeout = 5000')
     return c
 
 
@@ -179,11 +180,14 @@ def init_db():
         elif not (row['password_hash'] or '').startswith('scrypt$'):
             c.execute('UPDATE users SET password_hash=? WHERE email=?', (hash_password(plain), email))
 
-    # 迁移：老数据里的 photo 是渐变类名，统一换成图片路径
-    for i, (n, cap, rate, desc, svg) in enumerate(ROOM_TYPES, 1):
+    # 迁移：旧库可能没有 photo 列；有列但值是渐变类名的，换成图片路径
+    rcols = [r['name'] for r in c.execute('PRAGMA table_info(room_type)')]
+    if 'photo' not in rcols:
+        c.execute('ALTER TABLE room_type ADD COLUMN photo TEXT')
+    for i, (n, cap, rate, desc, pic) in enumerate(ROOM_TYPES, 1):
         cur = c.execute('SELECT photo FROM room_type WHERE id=?', (i,)).fetchone()
         if cur and not (cur['photo'] or '').startswith('/static/'):
-            c.execute('UPDATE room_type SET photo=? WHERE id=?', (photo, i))
+            c.execute('UPDATE room_type SET photo=? WHERE id=?', (pic, i))
     c.commit(); c.close()
 
 
@@ -1466,10 +1470,11 @@ def page_checkout(handler, bid):
     # 今晚：待打扫；未来房晚：直接回到可售，并解除与原订单的绑定（否则唯一键会让它永远卖不出去）
     c.execute("UPDATE room_inventory SET status='CLEANING' WHERE date=? AND id IN "
               "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (today, bid))
-    c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE date>? AND id IN "
+    c.execute("UPDATE room_inventory SET status='AVAILABLE' WHERE id IN "
+              "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (bid,))
+    c.execute("UPDATE room_inventory SET status='CLEANING' WHERE date=? AND id IN "
               "(SELECT inventory_id FROM booking_item WHERE booking_id=?)", (today, bid))
-    c.execute("DELETE FROM booking_item WHERE booking_id=? AND inventory_id IN "
-              "(SELECT id FROM room_inventory WHERE date>=?)", (bid, today))
+    c.execute("DELETE FROM booking_item WHERE booking_id=?", (bid,))
     c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
               (bid, 'CHECKED_IN', 'COMPLETED', 'front_desk', datetime.now().isoformat(timespec='seconds')))
     c.commit(); c.close()
@@ -1814,6 +1819,13 @@ def page_cancel_staff(handler, bid):
     if not u or u['role'] != 'MANAGER':
         handler.redirect('/login?err=staff'); return ''
     c = db()
+    try:
+        return _cancel_staff_inner(handler, u, c, bid)
+    finally:
+        c.close()
+
+
+def _cancel_staff_inner(handler, u, c, bid):
     b = c.execute('SELECT * FROM booking WHERE id=?', (bid,)).fetchone()
     if b and b['status'] in ('PENDING', 'CONFIRMED'):
         now = datetime.now().isoformat(timespec='seconds')
@@ -2480,6 +2492,14 @@ class App(http.server.BaseHTTPRequestHandler):
             html = error_page('参数不正确', '链接里的编号超出范围。', '/', '回到首页')
             self.send_bytes(400, html.encode('utf-8')); return ''
         except Exception as e:
+            try:
+                import logging
+                logging.basicConfig(filename=os.path.join(BASE, 'app.log'),
+                                    level=logging.ERROR,
+                                    format='%(asctime)s %(levelname)s %(message)s')
+                logging.exception('request failed: %s %s', method, path)
+            except Exception:
+                pass
             page = error_page('这页暂时打不开',
                               '订单与库存没有受到影响，请稍后重试。', '/', '回到首页')
             self.send_bytes(500, page.encode('utf-8')); return
@@ -2512,6 +2532,15 @@ class App(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(f):
                 f = os.path.join(BASE, 'static', 'app.css')
             self.send_bytes(200, open(f, 'rb').read(), 'text/css; charset=utf-8'); return None
+        if path == '/health':
+            try:
+                cc = db(); cc.execute('SELECT 1').fetchone(); cc.close()
+                ok = True
+            except Exception:
+                ok = False
+            self.send_bytes(200 if ok else 503,
+                            ('{"status":"ok"}' if ok else '{"status":"down"}').encode(),
+                            'application/json'); return None
         if path == '/': return page_home(self, q)
         if path == '/search': return page_search(self, q)
         if path.startswith('/room/'): return page_room(self, int(path.split('/')[2]))

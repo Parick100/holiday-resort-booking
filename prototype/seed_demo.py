@@ -45,7 +45,12 @@ def main():
         c.execute('DELETE FROM reminder_job WHERE booking_id=?', (r['id'],))
         c.execute('DELETE FROM review WHERE booking_id=?', (r['id'],))
         c.execute('DELETE FROM booking WHERE id=?', (r['id'],))
-    c.execute("DELETE FROM waitlist WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'demo-%')")
+    c.execute("DELETE FROM waitlist WHERE user_id IN "
+              "(SELECT id FROM users WHERE email IN ('guest@demo','member@demo','expired@demo'))")
+    # bench.py 被强杀时可能留下 200 间基准房，清掉
+    c.execute("DELETE FROM room_inventory WHERE room_id IN (SELECT id FROM room WHERE type_id=9900)")
+    c.execute("DELETE FROM room WHERE type_id=9900")
+    c.execute("DELETE FROM room_type WHERE id=9900")
 
     # ---- 1. 演示账号：会员到期与在会 ----
     guest = c.execute("SELECT * FROM users WHERE email='guest@demo'").fetchone()
@@ -90,15 +95,15 @@ def main():
             d += timedelta(days=1)
         return ids
 
-    def make_booking(uid, room_id, tid, f, t, status, amount, disc=0, pay=True, note=''):
+    def make_booking(uid, room_id, tid, f, t, status, amount, disc=0, pay=True, note='', inv='BOOKED'):
         bid = c.execute(
             'INSERT INTO booking(user_id,type_id,check_in,check_out,rooms,amount,status,created_at,'
             'paid_at,confirmed_at,discount,cancel_reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
             (uid, tid, f, t, 1, amount, status, datetime.now().isoformat(timespec='seconds'),
              datetime.now().isoformat(timespec='seconds'), datetime.now().isoformat(timespec='seconds'),
              disc, MARK + note)).lastrowid
-        for inv in take_room(room_id, f, t, 'BOOKED'):
-            c.execute('INSERT OR IGNORE INTO booking_item(booking_id,inventory_id) VALUES(?,?)', (bid, inv))
+        for inv_id in take_room(room_id, f, t, inv):
+            c.execute('INSERT OR IGNORE INTO booking_item(booking_id,inventory_id) VALUES(?,?)', (bid, inv_id))
         c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
                   (bid, None, 'PENDING', 'guest', datetime.now().isoformat(timespec='seconds')))
         c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
@@ -120,7 +125,7 @@ def main():
     # 在住 1 单
     b3 = make_booking(guest['id'], rooms[1]['id'], rooms[1]['type_id'],
                       iso(today - timedelta(days=1)), iso(today + timedelta(days=1)), 'CHECKED_IN',
-                      types[rooms[1]['type_id']]['nightly_rate'] * 2, note='inhouse')
+                      types[rooms[1]['type_id']]['nightly_rate'] * 2, note='inhouse', inv='OCCUPIED')
     # 已完成 1 单（可现场评价）
     b4 = make_booking(guest['id'], rooms[4]['id'], rooms[4]['type_id'],
                       iso(today - timedelta(days=6)), iso(today - timedelta(days=4)), 'COMPLETED',
@@ -137,6 +142,16 @@ def main():
               'VALUES(?,?,?,?,?,?)',
               (guest['id'], suite_id, iso(wf), iso(wt),
                datetime.now().isoformat(timespec='seconds'), 'WAITING'))
+
+    # 在住 / 已完成的状态事件，以及每笔已付款订单的提醒任务
+    now_iso = datetime.now().isoformat(timespec='seconds')
+    for bid, frm, to in ((b3, 'CONFIRMED', 'CHECKED_IN'), (b4, 'CHECKED_IN', 'COMPLETED')):
+        c.execute('INSERT INTO booking_event(booking_id,from_status,to_status,actor,at) VALUES(?,?,?,?,?)',
+                  (bid, frm, to, 'front_desk', now_iso))
+    for b in c.execute("SELECT id, check_in FROM booking WHERE cancel_reason LIKE ?", (MARK + '%',)).fetchall():
+        send = (datetime.fromisoformat(b['check_in']).replace(hour=14, minute=0)) - timedelta(hours=24)
+        c.execute('INSERT OR REPLACE INTO reminder_job(booking_id,send_at,state) VALUES(?,?,?)',
+                  (b['id'], send.isoformat(timespec='minutes'), 'QUEUED'))
 
     c.commit()
     # ---- 4. 汇总 ----

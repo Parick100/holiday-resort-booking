@@ -74,7 +74,8 @@ def main():
     t = (date.today() + timedelta(days=10)).isoformat()
     url = '%s/search?from=%s&to=%s&rooms=1&type=%d' % (args.base, f, t, BENCH_TYPE)
 
-    print('插入基准数据：%d 间房 × %d 天 …' % (ROOMS, DAYS))
+    print('清理上次残留并插入基准数据：%d 间房 × %d 天 …' % (ROOMS, DAYS))
+    cleanup()
     n = seed()
     print('库存行数：%d' % n)
     try:
