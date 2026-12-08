@@ -570,7 +570,7 @@ def run_reminders():
 
 
 # ------------------------------------------------------------------ shells
-CSS = '<link rel="stylesheet" href="/static/app.css?v=20261209d"><script src="/static/app.js?v=20261209d" defer></script>'
+CSS = '<link rel="stylesheet" href="/static/app.css?v=20261209h"><script src="/static/app.js?v=20261209h" defer></script>'
 
 
 SESSION_TTL = 30 * 60

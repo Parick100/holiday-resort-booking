@@ -161,9 +161,9 @@
     });
   });
 
-  /* M1 首屏轮换：3 张图，8 秒一张，标签页隐藏时暂停 */
+  /* M1 首屏轮换：3 张图，8 秒一张，标签页隐藏时暂停（不依赖画廊） */
   var slides = document.querySelector('.hero-slides');
-  if (slides && main !== null) {
+  if (slides) {
     var urls = (slides.getAttribute('data-hero-images') || '').split('|').filter(Boolean);
     if (urls.length) {
       var layers = urls.map(function (u) {
@@ -189,8 +189,30 @@
         if (document.hidden) { stop(); } else { start(); }
       });
       start();
+      /* 在图片层上插一层柔和压暗，随遮罩一起淡出 */
+      var scrim = document.createElement('div');
+      scrim.className = 'hero-scrim';
+      slides.parentNode.insertBefore(scrim, slides.nextSibling);
     }
   }
+
+  /* M1b Hero 滚动视差与渐隐：滚动越多，图片上移、整块淡出 */
+  (function () {
+    var hero = document.querySelector('.hero');
+    if (!hero) return;
+    var onScroll = function () {
+      var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+      var v = Math.max(0, Math.min(y, 640));
+      hero.style.setProperty('--hero-scroll', v);
+    };
+    var queued = false;
+    window.addEventListener('scroll', function () {
+      if (queued) return;
+      queued = true;
+      window.requestAnimationFrame(function () { queued = false; onScroll(); });
+    }, { passive: true });
+    onScroll();
+  })();
 
   /* M5 顶栏：滚动后底部细线加深（不加阴影） */
   var header = document.querySelector('.site-header');

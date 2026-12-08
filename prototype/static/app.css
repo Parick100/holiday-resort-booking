@@ -1997,3 +1997,136 @@ body.has-sticky { padding-bottom: 84px; }
   .side-logout{order:-1!important;margin-left:0!important;padding-left:0!important;
     padding-right:12px;border-left:0!important;border-right:1px solid var(--rule)}
 }
+
+
+/* --------------------------------------------------------------------------
+   Hero 动效增强（2026-12-09）
+   1) 三张图轮换 + 缓慢推近（Ken Burns）
+   2) 底部用遮罩融入纸色，消除与下方白区的硬分割
+   3) 滚动时整块轻微上移并渐隐，文字错位淡出
+   4) 查询条半透明上浮，压在渐隐的图片边缘
+   -------------------------------------------------------------------------- */
+.hero{
+  background-color: var(--paper);
+  background-image: none !important;
+  padding: 120px 0 150px;
+}
+.hero::after{display:none}
+.hero-slides{
+  z-index:0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, rgba(0,0,0,.55) 78%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0%, #000 58%, rgba(0,0,0,.55) 78%, transparent 100%);
+}
+.hero-slides span{
+  opacity:0; transform:scale(1.02);
+  transition:opacity 1.4s ease;
+  will-change:opacity, transform;
+}
+.hero-slides span.on{
+  opacity:1;
+  animation: heroKen 14s ease-out both;
+}
+@keyframes heroKen{
+  from{transform:scale(1.02)}
+  to{transform:scale(1.085)}
+}
+/* 图片上方只保留一层柔和压暗，且随图片一起在底部淡出 */
+.hero .hero-scrim{
+  position:absolute; inset:0; z-index:1; pointer-events:none;
+  background:linear-gradient(to bottom, rgba(26,25,23,.30) 0%, rgba(26,25,23,.26) 46%, rgba(26,25,23,.34) 66%, rgba(26,25,23,0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 96%);
+          mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 96%);
+}
+.hero-inner{z-index:2; transform:translateY(calc(var(--hero-scroll, 0) * -0.16px)); opacity:calc(1 - var(--hero-scroll, 0) / 620)}
+.hero-inner h1{text-shadow:0 1px 24px rgba(0,0,0,.18)}
+/* 文字下方一层很薄的暗色光晕，保证底部渐隐区的可读性 */
+.hero-inner::before{
+  content:""; position:absolute; left:-6%; right:-6%; bottom:-70px; top:-40px; z-index:-1;
+  background:radial-gradient(ellipse at 18% 70%, rgba(20,18,16,.38) 0%, rgba(20,18,16,.12) 46%, transparent 72%);
+  pointer-events:none;
+}
+/* 查询条：半透明纸色 + 细边框 + 轻微上浮，压住图片淡出的边缘 */
+.hero + .search-card{
+  position:relative; z-index:4;
+  margin-top:-46px;
+  background:rgba(251,249,244,.90);
+  -webkit-backdrop-filter:blur(10px) saturate(1.05);
+          backdrop-filter:blur(10px) saturate(1.05);
+  border:1px solid var(--rule);
+  border-radius:2px;
+  max-width:1120px;
+  margin-left:auto; margin-right:auto;
+}
+@media (max-width:900px){
+  .hero{padding:96px 0 120px}
+  .hero + .search-card{margin:-34px 16px 0; backdrop-filter:blur(8px)}
+  .hero-inner::before{bottom:-40px}
+}
+@media (prefers-reduced-motion: reduce){
+  .hero-slides span.on{animation:none; transform:none}
+  .hero-inner{transform:none; opacity:1}
+}
+
+/* Hero 第二轮微调：更低的雾化、更紧凑的文字区、卡片更贴合 */
+.hero{min-height:640px;padding:110px 0 104px}
+.hero-slides{
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 68%,rgba(0,0,0,.5) 86%,transparent 100%);
+          mask-image:linear-gradient(to bottom,#000 0%,#000 68%,rgba(0,0,0,.5) 86%,transparent 100%);
+}
+.hero .hero-scrim{
+  background:linear-gradient(to bottom,rgba(22,21,19,.34) 0%,rgba(22,21,19,.20) 52%,rgba(22,21,19,.10) 72%,rgba(22,21,19,0) 100%);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 64%,transparent 100%);
+          mask-image:linear-gradient(to bottom,#000 0%,#000 64%,transparent 100%);
+}
+.hero-inner::before{display:none}
+.hero-inner h1{text-shadow:0 2px 34px rgba(0,0,0,.38),0 0 2px rgba(0,0,0,.12)}
+.hero-sub{text-shadow:0 1px 18px rgba(0,0,0,.4)}
+.hero + .search-card{margin-top:-30px;background:rgba(251,249,244,.94)}
+@media (max-width:900px){
+  .hero{min-height:520px;padding:88px 0 96px}
+  .hero + .search-card{margin:-22px 16px 0}
+}
+
+/* Hero 第三轮：收窄雾化带、文字入场、卡片玻璃更明显 */
+.hero{min-height:600px;padding:104px 0 86px}
+.hero-slides{
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 76%,rgba(0,0,0,.45) 90%,transparent 100%);
+          mask-image:linear-gradient(to bottom,#000 0%,#000 76%,rgba(0,0,0,.45) 90%,transparent 100%);
+}
+.hero .hero-scrim{
+  background:linear-gradient(to bottom,rgba(22,21,19,.36) 0%,rgba(22,21,19,.18) 55%,rgba(22,21,19,.06) 78%,rgba(22,21,19,0) 100%);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 72%,transparent 98%);
+          mask-image:linear-gradient(to bottom,#000 0%,#000 72%,transparent 98%);
+}
+.hero-inner h1{animation:heroIn .9s cubic-bezier(.22,.61,.36,1) .15s both}
+.hero-sub{animation:heroIn .9s cubic-bezier(.22,.61,.36,1) .45s both}
+@keyframes heroIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.hero + .search-card{
+  background:rgba(251,249,244,.86);
+  border-top-color:rgba(200,193,178,.55);
+  -webkit-backdrop-filter:blur(14px) saturate(1.1);
+          backdrop-filter:blur(14px) saturate(1.1);
+}
+@media (max-width:900px){
+  .hero{min-height:460px;padding:84px 0 76px}
+  .hero + .search-card{margin:-18px 14px 0}
+}
+@media (prefers-reduced-motion: reduce){
+  .hero-inner h1,.hero-sub{animation:none}
+}
+
+/* Hero 手机端：标题两行内放下，图片淡出更靠下，文字不落在雾化带里 */
+@media (max-width:640px){
+  .hero{min-height:420px;padding:76px 0 64px}
+  .hero h1{font-size:clamp(23px,6.9vw,29px);line-height:1.3;letter-spacing:.01em;max-width:100%}
+  .hero-sub{margin-top:16px;font-size:12px;line-height:1.7}
+  .hero-slides{
+    -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 84%,rgba(0,0,0,.5) 94%,transparent 100%);
+            mask-image:linear-gradient(to bottom,#000 0%,#000 84%,rgba(0,0,0,.5) 94%,transparent 100%);
+  }
+  .hero .hero-scrim{
+    -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 82%,transparent 100%);
+            mask-image:linear-gradient(to bottom,#000 0%,#000 82%,transparent 100%);
+  }
+  .hero + .search-card{margin:-14px 12px 0}
+}
