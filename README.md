@@ -1,4 +1,4 @@
-# Holiday Resort Booking System
+﻿# Holiday Resort Booking System
 
 CS1530 Software Engineering group project (SCUPI, 2026/2027 Semester 1), Group 7.
 A working prototype of a resort booking system plus the four stage deliverables.
@@ -65,6 +65,13 @@ The booking site is single-column below 640 px with a scrolling photo strip, a f
 sticky price bar. The staff console turns its sidebar into a horizontal navigation strip (退出登录 first),
 stacks the filter form, and keeps wide tables in their own scroll container with a "左右滑动查看全部列"
 hint. Layouts were checked at 1440, 1024 and 390 px; screenshots are in `docs/mobile/`.
+
+## Presenting the deck
+
+docs/Stage4-Slides.pdf (12 pages) and docs/Stage4-Slides.pptx are the static exports.
+The interactive version lives in Stage4/slides-html/index.html: open it in a browser, use ←/→ or the
+scroll wheel to page, P for presenter mode (notes, timer, next-slide preview), ESC for the grid,
+B for low-power mode. Total planned speaking time is 13.1 minutes.
 
 ## Testing and benchmarking
 
