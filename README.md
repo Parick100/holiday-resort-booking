@@ -33,8 +33,8 @@ docs/                 final deliverables (PDF) + mobile screenshots
   Stage1-Requirements.pdf
   Stage2-Design.pdf
   Stage3-Test-Report.pdf
-  Stage4-Final-Report.pdf        final report, 23 pages
-  Stage4-Slides.pdf              12-slide final presentation
+  Stage4-Final-Report.pdf        final report, 24 pages (18-page rule applied)
+  Stage4-Slides.pdf              12-slide final presentation (PDF export)
   Final-Report-Materials-CN.pdf
   mobile/                        screenshots at 390 px (home, search, console)
 evidence/test_run.log raw output of the last full test run
@@ -68,7 +68,7 @@ hint. Layouts were checked at 1440, 1024 and 390 px; screenshots are in `docs/mo
 
 ## Presenting the deck
 
-docs/Stage4-Slides.pdf (12 pages) and docs/Stage4-Slides.pptx are the static exports.
+docs/Stage4-Slides.pdf (12 pages) and docs/Stage4-Slides-Editable.pptx   native, editable 12-slide deck are the static exports.
 The interactive version lives in Stage4/slides-html/index.html: open it in a browser, use ←/→ or the
 scroll wheel to page, P for presenter mode (notes, timer, next-slide preview), ESC for the grid,
 B for low-power mode. Total planned speaking time is 13.1 minutes.
@@ -94,3 +94,4 @@ multi-language, load beyond 200 rooms, CR2.
 ## Team
 
 Parick He · Silas He · Porter Wang · Steven Zhang — Group 7, Section 2.
+
