@@ -33,7 +33,7 @@ docs/                 final deliverables (PDF) + mobile screenshots
   Stage1-Requirements.pdf
   Stage2-Design.pdf
   Stage3-Test-Report.pdf
-  Stage4-Final-Report.pdf        final report, 24 pages (18-page rule applied)
+  Stage4-Final-Report.pdf        final report, 18 pages (within the 18-page limit)
   Stage4-Slides.pdf              12-slide final presentation (PDF export)
   Final-Report-Materials-CN.pdf
   mobile/                        screenshots at 390 px (home, search, console)
