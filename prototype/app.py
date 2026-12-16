@@ -5,12 +5,37 @@ Holiday Resort Booking System — Stage 2 prototype (v2)
 客人端 + 员工控制台，角色彻底分离。
 运行：  python app.py    →  http://127.0.0.1:8765
 """
-import http.server, socketserver, sqlite3, os, secrets, csv, io, re, re
+import http.server, socketserver, sqlite3, os, secrets, csv, io, re, re, smtplib
 from datetime import date, datetime, timedelta
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from urllib.parse import parse_qs, urlparse
 from html import escape
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_env_file():
+    """Local .env beside app.py: SMTP_HOST/PORT/USER/PASS/FROM, HOTEL_EMAIL (never committed)."""
+    path = os.path.join(BASE, '.env')
+    if not os.path.exists(path):
+        return
+    try:
+        for raw in open(path, encoding='utf-8'):
+            line = raw.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            k, v = line.split('=', 1)
+            k, v = k.strip(), v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                v = v[1:-1]
+            if k and k not in os.environ:
+                os.environ[k] = v
+    except Exception:
+        pass
+
+
+_load_env_file()
 DB = os.environ.get('RESORT_DB', os.path.join(BASE, 'resort.db'))
 PORT = int(os.environ.get('PORT', os.environ.get('RESORT_PORT', '8765')))
 HOST = os.environ.get('HOST', '127.0.0.1')
@@ -99,6 +124,9 @@ def init_db():
         from_status TEXT, to_status TEXT, actor TEXT, at TEXT);
     CREATE TABLE IF NOT EXISTS room_closure(id INTEGER PRIMARY KEY, room_id INTEGER,
         from_date TEXT, to_date TEXT, reason TEXT, created_by INTEGER, created_at TEXT, released_at TEXT);
+    CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT, email TEXT,
+        topic TEXT, order_no TEXT, message TEXT, created_at TEXT, mail_status TEXT DEFAULT 'PENDING',
+        mail_error TEXT DEFAULT '');
     ''')
     if fresh:
         for i, (n, cap, rate, desc, ph) in enumerate(ROOM_TYPES, 1):
@@ -609,7 +637,7 @@ def guest_shell(handler, title, body, active=''):
         return ''
     nav = [('/', '首页', 'home'), ('/my', '我的行程', 'my'),
            ('/facilities', '设施', 'fac'), ('/faq', '常见问题', 'faq'),
-           ('/member', '会员', 'member')]
+           ('/member', '会员', 'member'), ('/feedback', '意见反馈', 'feedback')]
     links = ''.join(f'<a href="{h}" class="{"active" if active==k else ""}"'
         + (' aria-current="page"' if active==k else '') + f'>{t}</a>' for h, t, k in nav)
     if u:
@@ -638,7 +666,8 @@ def guest_shell(handler, title, body, active=''):
   <div><b>帮助</b>
     <div><a href="/faq">常见问题</a></div>
     <div><a href="/my">我的行程</a></div>
-    <div><a href="/member">会员权益</a></div></div>
+    <div><a href="/member">会员权益</a></div>
+    <div><a href="/feedback">意见反馈</a></div></div>
   <div><b>预订</b>
     <div class="muted">支付宝 / 微信支付</div>
     <div class="muted">入住 14:00 · 退房 12:00</div>
@@ -663,6 +692,7 @@ SIDE = {
                 ('房价管理', '/console/manager/rates', 'rates'),
                 ('访问日志', '/console/manager/audit', 'audit'),
                 ('提醒任务', '/console/manager/reminders', 'rem'),
+                ('客人反馈', '/console/manager/feedback', 'feedback'),
                 ('员工账号', '/console/staff', 'staff'),
                 ('前台工作台', '/console/front_desk', 'fd')],
 }
@@ -720,6 +750,277 @@ def pill(status):
 
 
 # ------------------------------------------------------------------ guest pages
+
+# ------------------------------------------------------------------ feedback -> hotel e-mail
+FEEDBACK_TOPICS = ('建议', '投诉', '咨询', '其他')
+FEEDBACK_MAIL_CN = {'SENT': '已发送', 'FAILED': '发送失败', 'NOT_CONFIGURED': '邮件未配置', 'PENDING': '发送中'}
+
+
+SMTP_PRESETS = {
+    'qq.com': ('smtp.qq.com', 465, 'ssl'),
+    'foxmail.com': ('smtp.qq.com', 465, 'ssl'),
+    '163.com': ('smtp.163.com', 465, 'ssl'),
+    '126.com': ('smtp.126.com', 465, 'ssl'),
+    'gmail.com': ('smtp.gmail.com', 587, 'starttls'),
+    'outlook.com': ('smtp.office365.com', 587, 'starttls'),
+    'hotmail.com': ('smtp.office365.com', 587, 'starttls'),
+    'live.com': ('smtp.office365.com', 587, 'starttls'),
+    'sina.com': ('smtp.sina.com', 465, 'ssl'),
+}
+
+
+def smtp_settings():
+    user = (os.environ.get('SMTP_USER') or '').strip()
+    host = (os.environ.get('SMTP_HOST') or '').strip()
+    port_raw = (os.environ.get('SMTP_PORT') or '').strip()
+    domain = user.rsplit('@', 1)[-1].lower() if '@' in user else ''
+    preset = SMTP_PRESETS.get(domain)
+    if not host and preset:
+        host = preset[0]
+    if port_raw:
+        try:
+            port = int(port_raw)
+        except ValueError:
+            port = 465
+    else:
+        port = preset[1] if preset else 465
+    pwd = os.environ.get('SMTP_PASS') or ''
+    sender = (os.environ.get('SMTP_FROM') or user).strip()
+    hotel = (os.environ.get('HOTEL_EMAIL') or user).strip()
+    security = (os.environ.get('SMTP_SECURITY') or '').strip().lower()
+    if not security:
+        if preset and not port_raw:
+            security = preset[2]
+        else:
+            security = 'ssl' if port == 465 else ('starttls' if port in (587, 25) else 'none')
+    return {'host': host, 'port': port, 'user': user, 'password': pwd,
+            'sender': sender, 'hotel': hotel, 'security': security}
+
+
+def smtp_configured():
+    c = smtp_settings()
+    return bool(c['host'] and c['sender'] and c['hotel'] and (not c['user'] or c['password']))
+
+
+def _one_line(v, limit=80):
+    return re.sub(r'[\r\n\t]+', ' ', str(v or '')).strip()[:limit]
+
+
+def send_feedback_mail(fid, name, email, topic, order_no, message, created_at):
+    """Send one feedback message from the feedback mailbox to the hotel mailbox."""
+    cfg = smtp_settings()
+    if not smtp_configured():
+        return False, 'SMTP 未配置：请在 .env 填写 SMTP_HOST / SMTP_USER / SMTP_PASS / HOTEL_EMAIL'
+    msg = EmailMessage()
+    msg['Subject'] = '[湖畔度假村·客人反馈] %s · %s' % (_one_line(topic, 20), _one_line(name, 40))
+    msg['From'] = cfg['sender']
+    msg['To'] = cfg['hotel']
+    if email and re.match(r'^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$', email):
+        msg['Reply-To'] = _one_line(email, 120)
+    msg['Date'] = formatdate(localtime=True)
+    msg['Message-ID'] = make_msgid(domain='holidayresort.local')
+    body = ('湖畔度假村 · 客人反馈 #%s\n'
+            '----------------------------------------\n'
+            '类型：%s\n姓名：%s\n邮箱：%s\n订单号：%s\n提交时间：%s\n'
+            '----------------------------------------\n%s\n'
+            '----------------------------------------\n'
+            '此邮件由网站反馈表单自动发送；直接回复会发到客人邮箱。\n'
+            % (fid, topic, name, email, order_no or '（未填写）', created_at, message))
+    msg.set_content(body)
+    server = None
+    try:
+        if cfg['security'] == 'ssl':
+            server = smtplib.SMTP_SSL(cfg['host'], cfg['port'], timeout=15)
+        else:
+            server = smtplib.SMTP(cfg['host'], cfg['port'], timeout=15)
+            server.ehlo()
+            if cfg['security'] == 'starttls':
+                server.starttls()
+                server.ehlo()
+        if cfg['user']:
+            server.login(cfg['user'], cfg['password'])
+        server.send_message(msg)
+        return True, ''
+    except Exception as exc:
+        return False, (str(exc) or exc.__class__.__name__)[:240]
+    finally:
+        try:
+            if server:
+                server.quit()
+        except Exception:
+            pass
+
+
+def page_feedback(handler, q, form=None):
+    u = cookie_user(handler)
+    def qv(name):
+        v = q.get(name)
+        return (v[0] if isinstance(v, list) and v else v) or ''
+    msg, kind = '', 'warn'
+    vals = {'name': (u['name'] if u else ''), 'email': (u['email'] if u else ''),
+            'topic': '建议', 'order_no': '', 'message': ''}
+    if form:
+        vals['name'] = (form.get('name', [''])[0] or '').strip()
+        vals['email'] = (form.get('email', [''])[0] or '').strip().lower()
+        vals['topic'] = (form.get('topic', [''])[0] or '建议').strip()
+        vals['order_no'] = (form.get('order_no', [''])[0] or '').strip()
+        vals['message'] = (form.get('message', [''])[0] or '').strip()
+        name, email, topic = vals['name'], vals['email'], vals['topic']
+        order_no, message = vals['order_no'], vals['message']
+        if not name or len(name) > 60:
+            msg = '请填写姓名（1–60 字）。'
+        elif not re.match(r'^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$', email) or len(email) > 120:
+            msg = '请填写有效的邮箱地址，方便酒店回复你。'
+        elif topic not in FEEDBACK_TOPICS:
+            msg = '请选择反馈类型。'
+        elif order_no and not re.match(r'^[A-Za-z0-9#\-]{1,40}$', order_no):
+            msg = '订单号只能包含字母、数字、# 或 -。'
+        elif len(message) < 5:
+            msg = '留言至少写 5 个字，方便我们理解你的问题。'
+        elif len(message) > 1500:
+            msg = '留言最多 1500 字，请精简后重试。'
+        else:
+            c = db()
+            cutoff = (datetime.now() - timedelta(minutes=10)).isoformat(timespec='seconds')
+            cnt = c.execute('SELECT COUNT(*) n FROM feedback WHERE email=? AND created_at>=?',
+                            (email, cutoff)).fetchone()['n']
+            if cnt >= 5:
+                c.close(); msg = '提交过于频繁，请 10 分钟后再试。'
+            else:
+                now = datetime.now().isoformat(timespec='seconds')
+                cur = c.execute('INSERT INTO feedback(user_id,name,email,topic,order_no,message,created_at,mail_status) '
+                                'VALUES(?,?,?,?,?,?,?,?)',
+                                (u['id'] if u else None, name, email, topic, order_no, message, now, 'PENDING'))
+                fid = cur.lastrowid
+                c.commit(); c.close()
+                ok, err = send_feedback_mail(fid, name, email, topic, order_no, message, now)
+                c = db()
+                if ok:
+                    c.execute("UPDATE feedback SET mail_status='SENT', mail_error='' WHERE id=?", (fid,))
+                    status = 'sent'
+                elif not smtp_configured():
+                    c.execute("UPDATE feedback SET mail_status='NOT_CONFIGURED', mail_error=? WHERE id=?", (err[:240], fid))
+                    status = 'saved'
+                else:
+                    c.execute("UPDATE feedback SET mail_status='FAILED', mail_error=? WHERE id=?", (err[:240], fid))
+                    status = 'saved'
+                c.commit(); c.close()
+                handler.redirect('/feedback?ok=%s&id=%d' % (status, fid))
+                return ''
+    elif qv('ok') == 'sent':
+        msg, kind = '已发送给酒店，感谢你的反馈。我们通常会在 1 个工作日内回复到你的邮箱。', 'ok'
+    elif qv('ok') == 'saved':
+        msg = '留言已保存到后台，但邮件暂时没有发出；酒店前台会在反馈列表中看到它。'
+    opts = ''.join('<option value="%s"%s>%s</option>' % (
+        t, ' selected' if vals['topic'] == t else '', t) for t in FEEDBACK_TOPICS)
+    cfg = smtp_settings()
+    mail_state = ('已连接 SMTP，提交后直接发送到酒店邮箱 %s。' % escape(cfg['hotel'])) if smtp_configured() else \
+                 '当前邮件通道尚未配置：留言会保存到后台，配置 SMTP 后可直接发送。'
+    body = ('<div class="wrap" style="padding-top:28px;max-width:1080px">'
+            '<div class="crumb"><a href="/">首页</a> / <span>意见反馈</span></div>'
+            '<style>@media(max-width:820px){.feedback-grid{grid-template-columns:1fr!important}.feedback-head{display:block!important}.feedback-head .muted{margin-top:10px}}</style>'
+            '<div class="page-head feedback-head"><h1>给酒店留言</h1>'
+            '<p class="muted">建议、投诉或咨询都可以写在这里。提交后会直接发送到酒店邮箱，我们通常会在 1 个工作日内回复。</p></div>'
+            + alert(kind, msg) +
+            '<div class="split-2 feedback-grid" style="margin-top:24px"><div class="panel">'
+            '<form method="post" action="/feedback">'
+            '<div class="field"><label for="fb-name">姓名</label>'
+            '<input id="fb-name" name="name" maxlength="60" required value="%s"></div>'
+            '<div class="field"><label for="fb-email">邮箱</label>'
+            '<input id="fb-email" name="email" type="email" maxlength="120" required value="%s">'
+            '<p class="muted small">回复会发送到这个邮箱</p></div>'
+            '<div class="field"><label for="fb-topic">反馈类型</label>'
+            '<select id="fb-topic" name="topic">%s</select></div>'
+            '<div class="field"><label for="fb-order">订单号（可选）</label>'
+            '<input id="fb-order" name="order_no" maxlength="40" placeholder="例如 13" value="%s"></div>'
+            '<div class="field"><label for="fb-msg">留言内容</label>'
+            '<textarea id="fb-msg" name="message" rows="7" maxlength="1500" required '
+            'placeholder="请写下你的建议、遇到的问题或想咨询的事项（5–1500 字）">%s</textarea></div>'
+            '<button class="btn btn-primary btn-block">发送给酒店</button>'
+            '</form></div><div>'
+            '<div class="panel"><h2 style="margin-top:0">其他联系方式</h2>'
+            '<dl class="kv"><dt>客服电话</dt><dd>400-000-0000（8:00–22:00）</dd>'
+            '<dt>酒店邮箱</dt><dd>%s</dd>'
+            '<dt>地址</dt><dd>湖景路 88 号，湖畔度假村</dd></dl></div>'
+            '<div class="panel"><h2>邮件通道</h2><p class="muted">%s</p>'
+            '<p class="muted small">提醒：请勿在留言中填写银行卡号、密码等敏感信息。</p></div>'
+            '<div class="panel"><h2>隐私说明</h2><p class="muted">你的姓名、邮箱和留言仅用于处理本次反馈；'
+            '如需删除，请在留言中说明，或拨打客服电话。详见 <a href="/privacy">隐私说明</a>。</p></div>'
+            '</div></div></div>') % (
+            escape(vals['name'], quote=True), escape(vals['email'], quote=True), opts,
+            escape(vals['order_no'], quote=True), escape(vals['message']),
+            escape(cfg['hotel'] or '提交后由酒店前台查收'), mail_state)
+    return guest_shell(handler, '意见反馈', body, 'feedback')
+
+
+def page_manager_feedback(handler, q):
+    u = cookie_user(handler)
+    if not u or u['role'] != 'MANAGER':
+        handler.redirect('/login?err=staff'); return ''
+    c = db()
+    rows = c.execute('SELECT * FROM feedback ORDER BY id DESC LIMIT 100').fetchall()
+    total = c.execute('SELECT COUNT(*) n FROM feedback').fetchone()['n']
+    sent = c.execute("SELECT COUNT(*) n FROM feedback WHERE mail_status='SENT'").fetchone()['n']
+    open_n = c.execute("SELECT COUNT(*) n FROM feedback WHERE mail_status!='SENT'").fetchone()['n']
+    c.close()
+    def qv(name):
+        v = q.get(name)
+        return (v[0] if isinstance(v, list) and v else v) or ''
+    msg = ('<div class="alert alert-ok">邮件已重新发送。</div>' if qv('ok') == 'resent' else
+           '<div class="alert alert-warn">重新发送失败，请检查 SMTP 配置或稍后再试。</div>' if qv('err') == 'send' else
+           '<div class="alert alert-warn">找不到这条反馈。</div>' if qv('err') == 'missing' else '')
+    cards = ''
+    pill_cls = {'SENT': 'pill-ok', 'FAILED': 'pill-warn', 'NOT_CONFIGURED': 'pill-warn', 'PENDING': 'pill-info'}
+    for r in rows:
+        status = r['mail_status'] or 'PENDING'
+        resend = ''
+        if status != 'SENT':
+            resend = ('<form method="post" action="/console/manager/feedback/resend/%d" style="margin:8px 0 0">'
+                      '<button class="btn btn-ghost btn-sm">重新发送邮件</button></form>') % r['id']
+        err = ('<p class="muted small">邮件错误：%s</p>' % escape(r['mail_error'])) if r['mail_error'] else ''
+        cards += ('<div class="panel" style="margin-bottom:14px">'
+                  '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">'
+                  '<div><b>#%d · %s</b> <span class="pill %s">%s</span> '
+                  '<span class="muted">%s</span></div>'
+                  '<div class="muted">%s · %s</div></div>'
+                  '<p style="white-space:pre-wrap;margin:12px 0 6px">%s</p>'
+                  '<div class="muted small">订单号：%s</div>%s%s</div>') % (
+            r['id'], escape(r['topic'] or '其他'), pill_cls.get(status, 'pill-muted'),
+            FEEDBACK_MAIL_CN.get(status, status), escape(r['created_at'] or ''),
+            escape(r['name'] or ''), escape(r['email'] or ''), escape(r['message'] or ''),
+            escape(r['order_no'] or '（未填写）'), err, resend)
+    body = ('<div class="page-head"><div><h1>客人反馈</h1>'
+            '<p class="muted">从网站「意见反馈」提交上来的留言；SENT 表示邮件已送达酒店邮箱。</p></div></div>'
+            + msg + '<div class="stat-grid">'
+            '<div class="stat"><div class="n">%d</div><div class="t">留言总数</div></div>'
+            '<div class="stat"><div class="n">%d</div><div class="t">邮件已发送</div></div>'
+            '<div class="stat"><div class="n">%d</div><div class="t">待处理 / 未发出</div></div></div>' % (total, sent, open_n)
+            + (cards or '<div class="empty">还没有客人反馈</div>'))
+    return console_shell(handler, '客人反馈', body, 'feedback')
+
+
+def page_feedback_resend(handler, fid):
+    u = cookie_user(handler)
+    if not u or u['role'] != 'MANAGER':
+        handler.redirect('/login?err=staff'); return ''
+    c = db()
+    r = c.execute('SELECT * FROM feedback WHERE id=?', (fid,)).fetchone()
+    c.close()
+    if not r:
+        handler.redirect('/console/manager/feedback?err=missing'); return ''
+    ok, err = send_feedback_mail(r['id'], r['name'], r['email'], r['topic'], r['order_no'],
+                                 r['message'], r['created_at'])
+    c = db()
+    if ok:
+        c.execute("UPDATE feedback SET mail_status='SENT', mail_error='' WHERE id=?", (fid,))
+    else:
+        st = 'NOT_CONFIGURED' if not smtp_configured() else 'FAILED'
+        c.execute('UPDATE feedback SET mail_status=?, mail_error=? WHERE id=?', (st, err[:240], fid))
+    c.commit(); c.close()
+    handler.redirect('/console/manager/feedback?ok=resent' if ok else '/console/manager/feedback?err=send')
+    return ''
+
+
 def page_home(handler, q):
     today = date.today().isoformat()
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
@@ -2202,7 +2503,10 @@ def page_faq(handler, q):
     body = ('<div class="wrap" style="padding-top:28px">'
             '<div class="crumb"><a href="/">首页</a> / <span>常见问题</span></div>'
             '<h1>常见问题</h1><p class="muted">还有疑问？拨打 400-000-0000，8:00–22:00 有人接听。</p>'
-            '<div class="panel faq">' + items + '</div></div>')
+            '<div class="panel faq">' + items + '</div>'
+            '<div class="panel"><h2>没有找到答案？</h2>'
+            '<p class="muted">直接给酒店留言，你的问题会发送到前台邮箱，通常 1 个工作日内回复。</p>'
+            '<p><a class="btn btn-primary" href="/feedback">给酒店留言</a></p></div></div>')
     return guest_shell(handler, '常见问题', body, '')
 
 
@@ -2558,6 +2862,8 @@ class App(http.server.BaseHTTPRequestHandler):
         if path.startswith('/cancel/') and m == 'POST': return page_cancel(self, int(path.split('/')[2]))
         if path == '/member' and m == 'GET': return page_member(self, q)
         if path == '/member' and m == 'POST': return page_member_post(self)
+        if path == '/feedback' and m == 'GET': return page_feedback(self, q)
+        if path == '/feedback' and m == 'POST': return page_feedback(self, q, form)
         if path == '/faq': return page_faq(self, q)
         if path == '/facilities': return page_facilities(self, q)
         if path == '/location': return page_location(self, q)
@@ -2594,6 +2900,9 @@ class App(http.server.BaseHTTPRequestHandler):
         if path == '/console/manager/audit': return page_audit(self)
         if path == '/console/manager/reminders':
             return page_reminders(self, form if m == 'POST' else None)
+        if path == '/console/manager/feedback': return page_manager_feedback(self, q)
+        if path.startswith('/console/manager/feedback/resend/') and m == 'POST':
+            return page_feedback_resend(self, int(path.split('/')[5]))
         if path == '/export':
             if m != 'POST':
                 self.send_bytes(405, b'export requires POST', 'text/plain'); return None

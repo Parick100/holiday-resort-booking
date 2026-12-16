@@ -69,9 +69,25 @@ hint. Layouts were checked at 1440, 1024 and 390 px; screenshots are in `docs/mo
 ## Presenting the deck
 
 docs/Stage4-Slides.pdf (12 pages) and docs/Stage4-Slides-Editable.pptx   native, editable 12-slide deck are the static exports.
+docs/Website-Demo-Runbook.pdf is the 3-minute / 5-minute live walkthrough, including the feedback-to-e-mail step.
 The interactive version lives in Stage4/slides-html/index.html: open it in a browser, use ←/→ or the
 scroll wheel to page, P for presenter mode (notes, timer, next-slide preview), ESC for the grid,
 B for low-power mode. Total planned speaking time is 13.1 minutes.
+
+## Guest feedback -> hotel e-mail
+
+`/feedback` (also in the header and footer, and at the bottom of `/faq`) lets a guest send a suggestion,
+complaint or enquiry straight to the hotel mailbox. Each submission is stored in the `feedback` table and,
+when SMTP is configured, sent as a real e-mail with the guest's address in `Reply-To`. The manager console
+(`/console/manager/feedback`) lists every message and its delivery status (`已发送 / 发送失败 / 邮件未配置`)
+and can retry a failed message.
+
+Configure SMTP locally by copying `prototype/.env.example` to `prototype/.env` and filling in three values:
+`SMTP_USER`, `SMTP_PASS` (the mailbox SMTP **authorization code**, not the login password) and `HOTEL_EMAIL`
+(the receiving inbox; it can be the same mailbox for a one-person demo). Host/port/security are auto-detected
+for QQ, 163/126, Gmail and Outlook; any other provider can be set with `SMTP_HOST` / `SMTP_PORT` /
+`SMTP_SECURITY`. The server reads `.env` on start. Without `.env` the form still stores the message, marks
+it `NOT_CONFIGURED`, and shows it in the manager console.
 
 ## Testing and benchmarking
 
@@ -88,8 +104,9 @@ numbers with audited reveal, watermarked export with a row cap, append-only audi
 HTML escaping, request-body cap, `SameSite=Lax` plus Origin/`Sec-Fetch-Site` checks on POST, confined
 `/static/` resolution, CSV formula escaping, `/health`. Groups L (12) and M (3) guard these.
 
-Not implemented and stated as gaps: real payment settlement, SMTP delivery, a per-form CSRF token,
-multi-language, load beyond 200 rooms, CR2.
+Not implemented and stated as gaps: real payment settlement, automated reminder / waitlist e-mail
+(reminders and waitlist notices are in-app; the new feedback form does send real e-mail through SMTP when
+configured), a per-form CSRF token, multi-language, load beyond 200 rooms, CR2.
 
 ## Team
 

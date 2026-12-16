@@ -5,3 +5,5 @@ prototype/resort.db-*
 prototype/*.log
 .git/
 docs/
+prototype/.env
+.env

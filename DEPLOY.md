@@ -78,8 +78,12 @@ and the tunnel process are running. This is not a substitute for real hosting.
 
 ## What stays simulated
 
-Real payment settlement and real SMTP delivery are deliberately not implemented:
-the prototype uses a simulated gateway and a simulated mail transport, and the report
-lists both as open gaps. Adding real e-mail needs SMTP credentials; real Alipay/WeChat
-needs merchant/sandbox credentials and signed callbacks. See the report's
-"Checks and gaps" section.
+Real payment settlement is deliberately not implemented: the prototype uses a simulated
+gateway, and the report lists it as an open gap. Real Alipay/WeChat needs merchant/sandbox
+credentials and signed callbacks.
+
+E-mail: the **feedback form** (`/feedback`) sends a real message through SMTP when the
+`SMTP_USER`, `SMTP_PASS` and `HOTEL_EMAIL` variables (or `prototype/.env`) are set; host/port are
+auto-detected for QQ, 163/126, Gmail and Outlook. See `prototype/.env.example`.
+Automated reminder / waitlist e-mail is still simulated in-app, as stated in the report.
+On Render, add the same SMTP variables under Environment.
