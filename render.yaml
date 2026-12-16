@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: holiday-resort-booking
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /
+    # Free instances use an ephemeral filesystem: the demo database is
+    # re-seeded on every boot. For data that survives restarts/deploys,
+    # upgrade to a paid instance and add a disk mounted at /data
+    # (then set RESORT_DB=/data/resort.db).
+    envVars:
+      - key: RESORT_DB
+        value: /tmp/resort.db

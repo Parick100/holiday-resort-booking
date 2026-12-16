@@ -1,0 +1,2 @@
+# Standard-library only. Kept so hosting platforms that expect a requirements file
+# (Render, Railway, Heroku-style buildpacks) have one to read.

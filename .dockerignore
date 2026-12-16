@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+prototype/resort.db
+prototype/resort.db-*
+prototype/*.log
+.git/
+docs/

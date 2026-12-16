@@ -11,8 +11,9 @@ from urllib.parse import parse_qs, urlparse
 from html import escape
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB = os.path.join(BASE, 'resort.db')
-PORT = int(os.environ.get('RESORT_PORT', '8765'))
+DB = os.environ.get('RESORT_DB', os.path.join(BASE, 'resort.db'))
+PORT = int(os.environ.get('PORT', os.environ.get('RESORT_PORT', '8765')))
+HOST = os.environ.get('HOST', '127.0.0.1')
 SESSIONS = {}          # sid -> (user_id, last_seen_ts)
 ACCOUNTS = {
     'guest@demo':   ('林小雨', '13812345678', 'GUEST',        'demo'),
@@ -2605,8 +2606,8 @@ class App(http.server.BaseHTTPRequestHandler):
 def main():
     init_db()
     socketserver.ThreadingTCPServer.allow_reuse_address = True
-    with socketserver.ThreadingTCPServer(('127.0.0.1', PORT), App) as s:
-        print(f'http://127.0.0.1:{PORT}')
+    with socketserver.ThreadingTCPServer((HOST, PORT), App) as s:
+        print(f'http://{HOST}:{PORT}')
         s.serve_forever()
 
 
