@@ -49,13 +49,20 @@ ACCOUNTS = {
 ROOM_TYPES = [
     ('标准双床房', 2, 380, '两张单人床，落地窗，含双人早餐', '/static/img/room-standard.svg'),
     ('豪华大床房', 2, 520, '一张大床，独立浴缸，面向湖面', '/static/img/room-deluxe.svg'),
-    ('家庭套房',   4, 780, '一室一厅，可加婴儿床，带小厨房', '/static/img/room-suite.svg'),
+    ('家庭套房',   4, 780, '一室一厅，可加婴儿床，带小厨房，含双人早餐', '/static/img/room-suite.svg'),
+    ('湖景大床房', 2, 680, '正对湖面的大床房，带观景阳台，含双人早餐', '/static/img/room-deluxe.svg'),
+    ('亲子主题房', 3, 720, '儿童帐篷与绘本角，一张大床加一张儿童床，含三人早餐', '/static/img/room-suite.svg'),
+    ('湖景套房',   4, 980, '一室一厅湖景套房，独立浴缸，含四人早餐', '/static/img/room-suite.svg'),
+    ('独栋湖景木屋', 4, 1280, '独立木屋，临湖露台与壁炉，含四人早餐', '/static/img/room-suite.svg'),
 ]
+ROOMS = [('101', 1), ('102', 1), ('201', 2), ('202', 2), ('301', 3), ('302', 3),
+         ('401', 4), ('402', 4), ('601', 5), ('602', 5), ('701', 6), ('702', 6),
+         ('801', 7), ('802', 7)]
 EXPERIENCES = [
     ('早餐送到房间', '每天 7:00–10:30，本地食材', '/static/img/exp-breakfast.svg'),
     ('无边泳池', '开放至 21:00，含儿童浅水区', '/static/img/exp-pool.svg'),
 ]
-AMENITIES = ['免费停车', '早餐含双人', '独立卫浴', '空调与地暖', '智能门锁', '行李寄存',
+AMENITIES = ['免费停车', '含早餐', '独立卫浴', '空调与地暖', '智能门锁', '行李寄存',
              '免费 Wi-Fi', '24 小时前台']
 REVIEWS = [
     ('陈', '深圳', '房间比照片还干净，早上拉开窗帘就是湖面。', 5),
@@ -132,7 +139,7 @@ def init_db():
         for i, (n, cap, rate, desc, ph) in enumerate(ROOM_TYPES, 1):
             c.execute('INSERT INTO room_type(id,name,capacity,nightly_rate,description,photo) VALUES(?,?,?,?,?,?)',
                       (i, n, cap, rate, desc, ph))
-        for no, tid in [('101', 1), ('102', 1), ('201', 2), ('202', 2), ('301', 3), ('302', 3)]:
+        for no, tid in ROOMS:
             c.execute('INSERT INTO room(room_no,type_id) VALUES(?,?)', (no, tid))
         for e, (name, phone, role, _) in ACCOUNTS.items():
             c.execute('INSERT INTO users(email,name,phone,role) VALUES(?,?,?,?)', (e, name, phone, role))
@@ -217,6 +224,19 @@ def init_db():
         cur = c.execute('SELECT photo FROM room_type WHERE id=?', (i,)).fetchone()
         if cur and not (cur['photo'] or '').startswith('/static/'):
             c.execute('UPDATE room_type SET photo=? WHERE id=?', (pic, i))
+
+    # 迁移：新增房型与房间（老库补齐；已有房型保留经理改过的房价）
+    for i, (n, cap, rate, desc, pic) in enumerate(ROOM_TYPES, 1):
+        if not c.execute('SELECT 1 FROM room_type WHERE id=?', (i,)).fetchone():
+            c.execute('INSERT INTO room_type(id,name,capacity,nightly_rate,description,photo) '
+                      'VALUES(?,?,?,?,?,?)', (i, n, cap, rate, desc, pic))
+    for no, tid in ROOMS:
+        if not c.execute('SELECT 1 FROM room WHERE room_no=?', (no,)).fetchone():
+            c.execute('INSERT INTO room(room_no,type_id) VALUES(?,?)', (no, tid))
+            rid = c.execute('SELECT id FROM room WHERE room_no=?', (no,)).fetchone()['id']
+            for d in range(90):
+                day = (date.today() + timedelta(days=d)).isoformat()
+                c.execute('INSERT OR IGNORE INTO room_inventory(room_id,date) VALUES(?,?)', (rid, day))
     c.commit(); c.close()
 
 
@@ -1107,7 +1127,7 @@ def page_home(handler, q):
     body = f'''<section class="hero hero-photo" style="background-image:url('{hero_pics[0]}')">
   <div class="hero-slides" data-hero-images="{hero_attr}" aria-hidden="true"></div>
   <div class="wrap hero-inner"><h1>在湖畔，住进一个周末</h1>
-  <p class="hero-sub">含双早 · 入住日前免费取消 · 下单锁房 10 分钟</p></div></section>
+  <p class="hero-sub">含早餐 · 入住日前免费取消 · 下单锁房 10 分钟</p></div></section>
 <div class="wrap">{tip_html}
   <form class="search-card" method="get" action="/search">
     <div class="field"><label for="q-from">入住</label>
@@ -1120,7 +1140,7 @@ def page_home(handler, q):
 
 <div class="wrap section">
   <div class="section-head"><h2>房型与今日余量</h2>
-    <span class="muted">价格含双早，入住日前可免费取消</span></div>
+    <span class="muted">价格含早餐，入住日前可免费取消</span></div>
   <div class="listing-grid">{cards}</div></div>
 
 <div class="wrap section">
@@ -1143,7 +1163,7 @@ def page_home(handler, q):
     <span class="muted">价格里已经包含的项目</span></div>
   <div class="split-2">
     <div class="panel"><h3 class="mini-head ok">已包含</h3><ul class="amenities">
-      <li>双人早餐（7:00–10:30）</li><li>税费与服务费</li><li>独立卫浴、空调与地暖</li>
+      <li>早餐（按房型 2–4 人，7:00–10:30）</li><li>税费与服务费</li><li>独立卫浴、空调与地暖</li>
       <li>免费 Wi-Fi、免费停车</li><li>泳池与健身房</li></ul></div>
     <div class="panel"><h3 class="mini-head">需另付</h3><dl class="kv">
       <dt>家庭套房第 3、4 位早餐</dt><dd>68 元 / 位</dd>
@@ -1404,7 +1424,7 @@ def page_pay(handler, bid, q=None):
                 left = max(1, int((datetime.fromisoformat(b['expires_at']) - datetime.now()).total_seconds() // 60))
             except ValueError:
                 left = 10
-        pay_form = f'''<form method="post" action="/pay/{b["id"]}" style="margin-top:20px">
+        pay_form = f'''<form method="post" action="/pay/{b["id"]}" id="pay-form" data-manual style="margin-top:20px">
       <input type="hidden" name="amount" value="{b['amount']}">
           <div class="pay-methods">
             <label class="pay-method"><input type="radio" name="method" value="ALIPAY" checked>
@@ -1412,13 +1432,29 @@ def page_pay(handler, bid, q=None):
             <label class="pay-method"><input type="radio" name="method" value="WECHAT">
               <span><b>微信支付</b><small>同样支持</small></span></label>
           </div>
-          <button class="btn btn-primary btn-block" style="margin-top:16px">确认支付 {fmt(b["amount"])}</button>
-          <p class="muted small" style="margin-top:10px">请在 {left} 分钟内完成支付，超时订单将自动取消，房间重新开放预订。</p>
+          <button type="submit" id="pay-open-qr" class="btn btn-primary btn-block" style="margin-top:16px">确认支付 {fmt(b["amount"])}</button>
+          <p class="muted small" style="margin-top:10px">点击后出示付款二维码；请在第 {left} 分钟内完成支付，超时订单将自动取消，房间重新开放预订。</p>
         </form>
         <div style="display:flex;gap:12px;margin-top:10px"><a class="btn btn-ghost" href="/my">稍后再付</a></div>'''
         notice = ''
+        qr_modal = f'''<div class="pay-modal" id="pay-qr" hidden>
+  <div class="pay-modal-backdrop" data-pay-close></div>
+  <div class="pay-modal-card" role="dialog" aria-modal="true" aria-labelledby="pay-qr-title">
+    <button type="button" class="pay-modal-x" data-pay-close aria-label="关闭支付二维码">×</button>
+    <p class="micro">SCAN TO PAY</p>
+    <h2 id="pay-qr-title">扫码支付</h2>
+    <div class="pay-qr-amount">{fmt(b["amount"])}</div>
+    <p class="muted small" style="margin:0 0 4px">订单 #{b["id"]} · <span id="pay-qr-method">支付宝</span></p>
+    <div class="pay-qr-box"><img id="pay-qr-img" src="/static/img/pay-qr-alipay.png" alt="支付二维码" width="240" height="240"></div>
+    <p class="muted small" id="pay-qr-hint" style="margin:0 0 16px">请打开支付宝「扫一扫」扫描二维码</p>
+    <button type="submit" id="pay-confirm-btn" form="pay-form" class="btn btn-primary btn-block">我已完成付款</button>
+    <button type="button" class="btn btn-ghost btn-block" data-pay-close style="margin-top:8px">暂不支付</button>
+    <p class="muted small" style="margin:12px 0 0">演示环境 · 模拟支付网关，不会真实扣款</p>
+  </div>
+</div>'''
     else:
         pay_form = ''
+        qr_modal = ''
         notice = ('<div class="alert alert-%s">这笔订单当前状态是「%s」，不需要再支付。'
                   '<a href="/bookings/%d">查看入住凭证</a></div>') % (
                   'ok' if b['status'] in ('CONFIRMED', 'CHECKED_IN', 'COMPLETED') else 'warn',
@@ -1437,7 +1473,7 @@ def page_pay(handler, bid, q=None):
     {pay_form}
     <p class="muted small" style="margin-top:16px">支付过程加密传输，本页不会保存你的银行卡信息。
     支付成功后可在「我的行程」查看入住凭证。</p>
-  </div></div>'''
+  </div></div>{qr_modal}'''
     err_code = (q.get('err') or [''])[0]
     err_text = {
         'amount': '订单金额与应付金额不一致，支付已被阻止。请返回「我的行程」重新确认订单。',
@@ -1601,10 +1637,11 @@ def page_member(handler, q=None):
     def rows(pairs):
         return '<dl class="kv">' + ''.join('<dt>%s</dt><dd>%s</dd>' % (a, b) for a, b in pairs) + '</dl>'
 
-    pricing = ('<ul class="price-lines">'
-               '<li><span>标准双床房 ¥380 / 晚</span><span>会员 ¥342</span></li>'
-               '<li><span>豪华大床房 ¥520 / 晚</span><span>会员 ¥468</span></li>'
-               '<li><span>家庭套房 ¥780 / 晚</span><span>会员 ¥702</span></li>'
+    pricing_rows = ''.join(
+        '<li><span>%s %s / 晚</span><span>会员 %s</span></li>' % (
+            escape(n), fmt(rate), fmt(int(round(rate * (1 - MEMBER_DISCOUNT)))))
+        for n, cap, rate, desc, pic in ROOM_TYPES)
+    pricing = ('<ul class="price-lines">' + pricing_rows +
                '<li class="total"><span>住 6 晚标准房即可省回会费</span><span>省 ¥228 / 6 晚</span></li>'
                '</ul>')
 
@@ -1708,18 +1745,72 @@ def page_frontdesk(handler, q):
         handler.redirect('/login?err=staff'); return ''
     today = date.today().isoformat()
     c = db()
-    arr = c.execute("SELECT b.*, u.name FROM booking b JOIN users u ON u.id=b.user_id WHERE b.check_in=? AND b.status='CONFIRMED'", (today,)).fetchall()
-    dep = c.execute("SELECT b.*, u.name FROM booking b JOIN users u ON u.id=b.user_id WHERE b.check_out=? AND b.status='CHECKED_IN'", (today,)).fetchall()
-    c.close()
+    arr = c.execute("SELECT b.*, u.name, u.phone, u.email, t.name AS type_name FROM booking b "
+                    "JOIN users u ON u.id=b.user_id LEFT JOIN room_type t ON t.id=b.type_id "
+                    "WHERE b.check_in=? AND b.status='CONFIRMED' ORDER BY b.id", (today,)).fetchall()
+    dep = c.execute("SELECT b.*, u.name FROM booking b JOIN users u ON u.id=b.user_id "
+                    "WHERE b.check_out=? AND b.status='CHECKED_IN' ORDER BY b.id", (today,)).fetchall()
     tab = q.get('tab', ['arr'])[0]
-    rows = arr if tab != 'dep' else dep
-    action = '/console/front_desk/checkin' if tab != 'dep' else '/console/front_desk/checkout'
-    label = '办理入住' if tab != 'dep' else '办理退房'
-    trs = ''.join(f'''<tr><td>#{b["id"]}</td><td>{escape(b["name"])}</td><td>{cn_date(b["check_in"])} → {cn_date(b["check_out"])}</td>
-      <td>{b["rooms"]}</td><td>{fmt(b["amount"])}</td>
-      <td><form method="post" action="{action}/{b["id"]}" style="margin:0">
-      <button class="btn btn-ghost btn-sm">{label}</button></form></td></tr>''' for b in rows)
+    pm_cn = {'ALIPAY': '支付宝', 'WECHAT': '微信支付'}
+    trs = ''
+    if tab != 'dep':
+        for b in arr:
+            rnos = [r['room_no'] for r in c.execute(
+                "SELECT DISTINCT r.room_no FROM booking_item bi JOIN room_inventory i ON i.id=bi.inventory_id "
+                "JOIN room r ON r.id=i.room_id WHERE bi.booking_id=? ORDER BY r.room_no", (b['id'],))]
+            pay = c.execute("SELECT status, method, amount FROM payment "
+                            "WHERE booking_id=? AND kind='ROOM' ORDER BY id DESC LIMIT 1", (b['id'],)).fetchone()
+            if pay and pay['status'] == 'PAID':
+                pay_txt = '已支付 %s · %s' % (fmt(pay['amount']), pm_cn.get(pay['method'] or '', '在线支付'))
+            else:
+                pay_txt = '未支付' if not pay else pay['status']
+            nights = nights_between(b['check_in'], b['check_out'])
+            attrs = ' '.join('data-%s="%s"' % (k, escape(str(v), quote=True)) for k, v in [
+                ('bid', b['id']), ('guest', b['name']), ('phone', mask_phone(b['phone'])),
+                ('type', b['type_name'] or '房型待确认'), ('roomnos', '、'.join(rnos) or '待分配'),
+                ('dates', '%s → %s' % (b['check_in'], b['check_out'])),
+                ('nights', '%d 晚 · %d 间' % (nights, b['rooms'])),
+                ('amount', fmt(b['amount'])), ('pay', pay_txt)])
+            trs += ('<tr><td>#%d</td><td>%s</td><td>%s → %s</td><td>%d</td><td>%s</td>'
+                    '<td><form method="post" action="/console/front_desk/checkin/%d" '
+                    'class="checkin-row-form" data-manual %s style="margin:0">'
+                    '<button type="submit" class="btn btn-ghost btn-sm">办理入住</button></form></td></tr>') % (
+                    b['id'], escape(b['name']), cn_date(b['check_in']), cn_date(b['check_out']),
+                    b['rooms'], fmt(b['amount']), b['id'], attrs)
+        empty = '今天没有到店记录；有预订后会自动出现在这里。'
+    else:
+        for b in dep:
+            trs += ('<tr><td>#%d</td><td>%s</td><td>%s → %s</td><td>%d</td><td>%s</td>'
+                    '<td><form method="post" action="/console/front_desk/checkout/%d" style="margin:0">'
+                    '<button class="btn btn-ghost btn-sm">办理退房</button></form></td></tr>') % (
+                    b['id'], escape(b['name']), cn_date(b['check_in']), cn_date(b['check_out']),
+                    b['rooms'], fmt(b['amount']), b['id'])
+        empty = '今天没有退房记录。'
+    c.close()
     okmsg = ('<div class="alert alert-ok">%s</div>' % escape(q['ok'][0])) if q.get('ok') else ''
+    modal = '''<div class="pay-modal" id="checkin-modal" hidden>
+  <div class="pay-modal-backdrop" data-ci-close></div>
+  <div class="pay-modal-card confirm-card" role="dialog" aria-modal="true" aria-labelledby="ci-title">
+    <button type="button" class="pay-modal-x" data-ci-close aria-label="关闭入住确认">×</button>
+    <p class="micro">CHECK-IN CONFIRMATION</p>
+    <h2 id="ci-title">办理入住</h2>
+    <p class="muted small" style="margin:0 0 4px">订单 <b id="ci-bid">#</b> · 今日到店</p>
+    <dl class="ci-kv">
+      <dt>客人</dt><dd id="ci-guest"></dd>
+      <dt>手机</dt><dd id="ci-phone"></dd>
+      <dt>房型</dt><dd id="ci-type"></dd>
+      <dt>房号</dt><dd id="ci-room"></dd>
+      <dt>入住 / 离店</dt><dd id="ci-dates"></dd>
+      <dt>晚数 / 间数</dt><dd id="ci-nights"></dd>
+      <dt>金额</dt><dd id="ci-amount"></dd>
+      <dt>支付</dt><dd id="ci-pay"></dd>
+    </dl>
+    <div class="alert alert-warn">请核对客人证件姓名与预订一致；确认后订单将变为「在住」，房间标记为占用，并写入操作日志。</div>
+    <label class="ci-ack"><input type="checkbox" id="ci-ack"> 我已核对客人证件，并确认办理入住</label>
+    <button type="button" id="ci-confirm" class="btn btn-primary btn-block" disabled>确认办理入住</button>
+    <button type="button" class="btn btn-ghost btn-block" data-ci-close style="margin-top:8px">取消，返回列表</button>
+  </div>
+</div>'''
     body = f'''<div class="page-head"><div><h1>前台工作台</h1><p class="muted">{today}</p></div></div>{okmsg}
 <div class="stat-grid">
   <div class="stat"><div class="n">{len(arr)}</div><div class="t">今日到店</div></div>
@@ -1728,7 +1819,7 @@ def page_frontdesk(handler, q):
   <a class="tab {"active" if tab!="dep" else ""}" href="/console/front_desk">今日到店</a>
   <a class="tab {"active" if tab=="dep" else ""}" href="/console/front_desk?tab=dep">今日退房</a></div>
 <div class="table-wrap"><table class="table"><thead><tr><th>订单</th><th>客人</th><th>日期</th><th>间数</th><th>金额</th><th>操作</th></tr></thead>
-<tbody>{trs or '<tr><td colspan="6" class="empty-cell">今天没有到店或退房记录；有预订后会自动出现在这里。</td></tr>'}</tbody></table></div></div>'''
+<tbody>{trs or '<tr><td colspan="6" class="empty-cell">' + empty + '</td></tr>'}</tbody></table></div></div>{modal if tab != 'dep' else ''}'''
     return console_shell(handler, '前台工作台', body, 'arr' if tab != 'dep' else 'dep')
 
 
@@ -2479,7 +2570,7 @@ def page_rooms_manage(handler, q, form=None):
 
 FAQ = [
     ('可以提前入住或延迟退房吗？', '入住时间 14:00 之后，退房 12:00 之前。提前入住与延迟退房视当天房态，可在到店时向前台申请，不额外收费。'),
-    ('房间含早餐吗？', '三种房型都含双人早餐，供应时间 7:00–10:30，可在餐厅用餐或送到房间。'),
+    ('房间含早餐吗？', '所有房型都含早餐，供应时间 7:00–10:30，可在餐厅用餐或送到房间；标准/豪华/湖景大床房含双人，亲子主题房含三人，家庭套房含双人（第 3、4 位 68 元/位），湖景套房与独栋木屋含四人。'),
     ('可以带孩子入住吗？', '可以。家庭套房可加婴儿床（免费，需提前一天告知）。标准双床房与豪华大床房建议不超过两位成人加一位儿童。'),
     ('怎么取消订单？', '入住日之前可以在「我的行程」里直接取消，不收费。入住当天及以后请拨打客服电话，由前台协助处理。'),
     ('未付款的订单会保留多久？', '下单后房间会为你保留 10 分钟，超时未支付会自动释放，其他人可以预订。'),
@@ -2489,7 +2580,7 @@ FAQ = [
 ]
 
 FACILITIES = [
-    ('客房', ['三种房型均含双人早餐（家庭套房第 3、4 位客人 68 元/位）', '独立卫浴、空调与地暖', '智能门锁，密码或手机开锁，另配实体房卡', '免费 Wi-Fi 覆盖全馆']),
+    ('客房', ['所有房型均含早餐（按房型 2–4 人；家庭套房第 3、4 位 68 元/位）', '独立卫浴、空调与地暖', '智能门锁，密码或手机开锁，另配实体房卡', '免费 Wi-Fi 覆盖全馆']),
     ('餐饮', ['早餐 7:00–10:30', '湖景餐厅，可送到房间', '大堂吧 14:00–22:00']),
     ('休闲', ['无边泳池 8:00–21:00（含儿童浅水区）', '健身房 24 小时', '环湖步道，可租自行车']),
     ('服务', ['免费停车', '行李寄存', '24 小时前台', '洗衣与熨烫（收费）']),
@@ -2830,7 +2921,7 @@ class App(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(f):
                 self.send_bytes(404, b'not found', 'text/plain'); return None
             ext = os.path.splitext(f)[1].lower()
-            ctype = {'.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+            ctype = {'.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml',
                      '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
                      '.js': 'application/javascript; charset=utf-8'}.get(ext, 'application/octet-stream')
             self.send_bytes(200, open(f, 'rb').read(), ctype); return None

@@ -2143,3 +2143,35 @@ body.has-sticky { padding-bottom: 84px; }
   .page-head .muted{margin-top:10px}
   .page-head > *{min-width:0;max-width:100%}
 }
+
+/* Payment QR modal: editorial paper card over a dimmed page */
+body.pay-modal-open{overflow:hidden}
+.pay-modal{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px}
+.pay-modal[hidden]{display:none}
+.pay-modal-backdrop{position:absolute;inset:0;background:rgba(18,24,20,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.pay-modal-card{position:relative;z-index:1;background:var(--paper);border:1px solid var(--rule-2);width:min(420px,100%);max-height:calc(100vh - 24px);overflow:auto;padding:30px 32px 24px;text-align:center;box-shadow:0 24px 64px rgba(15,20,16,.28)}
+.pay-modal-x{position:absolute;top:8px;right:12px;background:none;border:0;font:300 28px/1 var(--sans);color:var(--ink-3);cursor:pointer;padding:6px}
+.pay-modal-x:hover{color:var(--ink)}
+.pay-modal-card h2{font:500 28px/1.25 var(--serif);margin:6px 0 10px;color:var(--ink)}
+.pay-qr-amount{font:500 38px/1.15 var(--num);color:var(--ink);margin:4px 0 8px}
+.pay-qr-box{width:236px;height:236px;margin:14px auto 10px;padding:8px;border:1px solid var(--rule);background:#fff}
+.pay-qr-box img{display:block;width:100%;height:100%;object-fit:contain}
+.pay-modal-card .btn-primary{margin-top:14px}
+.pay-modal-card .btn-ghost{margin-top:8px}
+.pay-modal-card p{margin:4px 0}
+@media (max-width:640px){.pay-modal-card{padding:24px 20px 18px}.pay-qr-box{width:210px;height:210px}.pay-qr-amount{font-size:32px}}
+
+
+/* Check-in confirmation card */
+.confirm-card{width:min(520px,100%);text-align:left;padding:30px 32px 24px}
+.confirm-card h2{text-align:left}
+.ci-kv{display:grid;grid-template-columns:104px minmax(0,1fr);gap:7px 14px;margin:14px 0 16px;padding:14px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.ci-kv dt{color:var(--ink-3);font:13px/1.6 var(--sans)}
+.ci-kv dd{margin:0;color:var(--ink);font:14px/1.6 var(--sans);word-break:break-word}
+.confirm-card .alert{margin:0 0 12px;text-align:left}
+.ci-ack{display:flex;gap:10px;align-items:flex-start;margin:0 0 16px;color:var(--ink);font:14px/1.65 var(--sans);cursor:pointer}
+.ci-ack input{width:16px;height:16px;margin-top:3px;accent-color:var(--accent);flex:none}
+@media (max-width:640px){
+  .confirm-card{padding:24px 20px 18px}
+  .ci-kv{grid-template-columns:86px minmax(0,1fr);gap:6px 10px}
+}

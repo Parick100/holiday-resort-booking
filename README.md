@@ -74,6 +74,26 @@ The interactive version lives in Stage4/slides-html/index.html: open it in a bro
 scroll wheel to page, P for presenter mode (notes, timer, next-slide preview), ESC for the grid,
 B for low-power mode. Total planned speaking time is 13.1 minutes.
 
+## Room catalogue, payment QR and check-in confirmation
+
+The resort now offers **seven room types** (from ¥380 to ¥1,280 per night, 14 rooms in total):
+standard twin, deluxe king, family suite, lake-view king, family-themed room, lake-view suite and a
+detached lake-view cabin. Types 1–3 keep their original IDs because the automated suite and the demo seed
+depend on them; the four new types (4–7) are added by a migration that also creates their rooms and ninety
+days of inventory. Photographs are in `prototype/static/img/photos/room-4..7.jpg`; they are free-licence
+Pexels photos (IDs 28347470, 4713254, 40756965, 35194569).
+
+**Payment QR.** On `/pay/<id>` the primary button opens a payment dialog with an Alipay or WeChat QR image
+(`static/img/pay-qr-alipay.png` / `pay-qr-wechat.png`; these are demo codes, not scannable). The guest shows
+it, then clicks **我已完成付款**, which submits the existing server-side payment handler; the amount,
+idempotency, payment row, status transition and receipt logic are unchanged and still covered by the suite.
+
+**Check-in confirmation.** On the front-desk console, **办理入住** now opens a confirmation card with the
+guest, masked phone, room type and room numbers, stay dates, nights/rooms, amount and payment state. The
+clerk must tick *我已核对客人证件，并确认办理入住* before the confirm button enables; only then does the
+existing check-in endpoint run and move the booking to `CHECKED_IN`, occupy the room and log the action.
+Check-out keeps its original single-click flow.
+
 ## Guest feedback -> hotel e-mail
 
 `/feedback` (also in the header and footer, and at the bottom of `/faq`) lets a guest send a suggestion,

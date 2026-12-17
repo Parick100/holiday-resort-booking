@@ -76,8 +76,125 @@
     io.observe(anchor);
   }
 
+  /* ---------------- 前台：办理入住前弹窗确认 ---------------- */
+  var ciModal = document.getElementById('checkin-modal');
+  var ciForms = document.querySelectorAll('form.checkin-row-form');
+  if (ciModal && ciForms.length) {
+    var activeCi = null;
+    var ciAck = document.getElementById('ci-ack');
+    var ciConfirm = document.getElementById('ci-confirm');
+    var ciSet = function (id, val) {
+      var el = document.getElementById(id);
+      if (el) el.textContent = val || '';
+    };
+    var closeCi = function () {
+      ciModal.hidden = true;
+      document.body.classList.remove('pay-modal-open');
+    };
+    var openCi = function (f) {
+      activeCi = f;
+      var d = f.dataset;
+      ciSet('ci-bid', '#' + (d.bid || ''));
+      ciSet('ci-guest', d.guest);
+      ciSet('ci-phone', d.phone);
+      ciSet('ci-type', d.type);
+      ciSet('ci-room', d.roomnos);
+      ciSet('ci-dates', d.dates);
+      ciSet('ci-nights', d.nights);
+      ciSet('ci-amount', d.amount);
+      ciSet('ci-pay', d.pay);
+      if (ciAck) ciAck.checked = false;
+      if (ciConfirm) { ciConfirm.disabled = true; ciConfirm.textContent = '确认办理入住'; }
+      ciModal.hidden = false;
+      document.body.classList.add('pay-modal-open');
+      if (ciAck) ciAck.focus();
+    };
+    ciForms.forEach(function (f) {
+      f.addEventListener('submit', function (e) {
+        if (f.dataset.confirmed === '1') return;
+        e.preventDefault();
+        openCi(f);
+      });
+    });
+    if (ciAck && ciConfirm) {
+      ciAck.addEventListener('change', function () { ciConfirm.disabled = !ciAck.checked; });
+    }
+    if (ciConfirm) {
+      ciConfirm.addEventListener('click', function () {
+        if (!activeCi || (ciAck && !ciAck.checked)) return;
+        activeCi.dataset.confirmed = '1';
+        var rowBtn = activeCi.querySelector('button');
+        if (rowBtn) { rowBtn.disabled = true; rowBtn.textContent = '处理中…'; }
+        ciConfirm.disabled = true;
+        ciConfirm.textContent = '正在办理入住…';
+        activeCi.requestSubmit();
+      });
+    }
+    ciModal.querySelectorAll('[data-ci-close]').forEach(function (el) {
+      el.addEventListener('click', closeCi);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !ciModal.hidden) closeCi();
+    });
+  }
+
+  /* ---------------- 支付：先弹出付款二维码，点“我已完成付款”再提交 ---------------- */
+  var payForm = document.getElementById('pay-form');
+  if (payForm) {
+    var payModal = document.getElementById('pay-qr');
+    var payConfirmed = false;
+    var payQrImg = document.getElementById('pay-qr-img');
+    var payMethodLabel = document.getElementById('pay-qr-method');
+    var payHint = document.getElementById('pay-qr-hint');
+    var payConfirmBtn = document.getElementById('pay-confirm-btn');
+    var payOpenBtn = document.getElementById('pay-open-qr');
+
+    var selectedPayMethod = function () {
+      var r = payForm.querySelector('input[name="method"]:checked');
+      return r ? r.value : 'ALIPAY';
+    };
+    var paintPayQr = function () {
+      var alipay = selectedPayMethod() === 'ALIPAY';
+      if (payQrImg) payQrImg.src = alipay ? '/static/img/pay-qr-alipay.png' : '/static/img/pay-qr-wechat.png';
+      if (payMethodLabel) payMethodLabel.textContent = alipay ? '支付宝' : '微信支付';
+      if (payHint) payHint.textContent = alipay ? '请打开支付宝「扫一扫」扫描二维码' : '请打开微信「扫一扫」扫描二维码';
+    };
+    var closePayQr = function () {
+      if (!payModal) return;
+      payModal.hidden = true;
+      document.body.classList.remove('pay-modal-open');
+      if (payOpenBtn) payOpenBtn.focus();
+    };
+    var openPayQr = function () {
+      if (!payModal) return;
+      paintPayQr();
+      payModal.hidden = false;
+      document.body.classList.add('pay-modal-open');
+      if (payConfirmBtn) payConfirmBtn.focus();
+    };
+    payForm.addEventListener('submit', function (e) {
+      if (!payConfirmed) { e.preventDefault(); openPayQr(); return; }
+      if (payConfirmBtn) payConfirmBtn.textContent = '正在确认付款…';
+    });
+    if (payModal) {
+      payModal.querySelectorAll('[data-pay-close]').forEach(function (el) {
+        el.addEventListener('click', closePayQr);
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && !payModal.hidden) closePayQr();
+      });
+    }
+    if (payConfirmBtn) {
+      payConfirmBtn.addEventListener('click', function () { payConfirmed = true; });
+    }
+    payForm.querySelectorAll('input[name="method"]').forEach(function (r) {
+      r.addEventListener('change', function () { if (payModal && !payModal.hidden) paintPayQr(); });
+    });
+  }
+
   /* ---------------- 表单提交后禁用按钮，避免重复提交 ---------------- */
   document.querySelectorAll('form[method="post"]').forEach(function (f) {
+    if (f.hasAttribute('data-manual')) return;
     f.addEventListener('submit', function () {
       var b = f.querySelector('button');
       if (b) { b.disabled = true; b.textContent = '处理中…'; }
